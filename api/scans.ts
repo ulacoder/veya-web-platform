@@ -6,16 +6,25 @@ const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
 
 function client() {
   if (!supabaseUrl || !publishableKey) return null;
-  return createClient(supabaseUrl, publishableKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  return createClient(supabaseUrl, publishableKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const supabase = client();
-  if (!supabase) return res.status(503).json({ error: "Supabase is not configured" });
+  if (!supabase)
+    return res.status(503).json({ error: "Supabase is not configured" });
 
   if (req.method === "GET") {
     const limit = Math.min(Number(req.query.limit) || 100, 100);
-    const { data, error } = await supabase.from("scans").select("id,patient_name,patient_id,scanned_at,eye,risk,score,initials,thumb,source").order("scanned_at", { ascending: false }).limit(limit);
+    const { data, error } = await supabase
+      .from("scans")
+      .select(
+        "id,patient_name,patient_id,scanned_at,eye,risk,score,initials,thumb,source"
+      )
+      .order("scanned_at", { ascending: false })
+      .limit(limit);
     if (error) return res.status(500).json({ error: error.message });
     return res.status(200).json(data ?? []);
   }
@@ -33,7 +42,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       thumb: String(body.thumb || "fundus-coral").slice(0, 40),
       source: "live",
     };
-    const { data, error } = await supabase.from("scans").insert(record).select("id,patient_name,patient_id,scanned_at,eye,risk,score,initials,thumb,source").single();
+    const { data, error } = await supabase
+      .from("scans")
+      .insert(record)
+      .select(
+        "id,patient_name,patient_id,scanned_at,eye,risk,score,initials,thumb,source"
+      )
+      .single();
     if (error) return res.status(500).json({ error: error.message });
     return res.status(201).json(data);
   }
@@ -41,11 +56,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "DELETE") {
     const id = String(req.query.id || "");
     const patientId = String(req.query.patient_id || "");
-    if (!id && !patientId) return res.status(400).json({ error: "Scan id or patient_id is required" });
+    if (!id && !patientId)
+      return res
+        .status(400)
+        .json({ error: "Scan id or patient_id is required" });
     const query = supabase.from("scans").delete().select("id");
-    const { data, error } = id ? await query.eq("id", id) : await query.eq("patient_id", patientId);
+    const { data, error } = id
+      ? await query.eq("id", id)
+      : await query.eq("patient_id", patientId);
     if (error) return res.status(500).json({ error: error.message });
-    return res.status(200).json({ deleted: Array.isArray(data) ? data.length : 0 });
+    return res
+      .status(200)
+      .json({ deleted: Array.isArray(data) ? data.length : 0 });
   }
 
   res.setHeader("Allow", "GET, POST, DELETE");
