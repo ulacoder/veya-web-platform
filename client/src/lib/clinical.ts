@@ -2,7 +2,11 @@
 // Used by the on-screen results, the history drawer and the PDF report so all three always agree.
 
 export type ScreeningStatus = "positive" | "negative" | "uncertain";
-export type ScreeningEntry = { probability: number; threshold?: number; status: ScreeningStatus };
+export type ScreeningEntry = {
+  probability: number;
+  threshold?: number;
+  status: ScreeningStatus;
+};
 
 export type InferenceResult = {
   dr_grade?: { class: number; confidence: number; probabilities?: number[] };
@@ -16,7 +20,11 @@ export type InferenceResult = {
 
 // Explanation and recommendations returned by the VEYA API (texts are already in the requested language).
 export type DiseaseKey = "dr" | "glaucoma" | "cataract";
-export type RegionKey = "optic_disc" | "macula" | "vascular_arcades" | "periphery";
+export type RegionKey =
+  | "optic_disc"
+  | "macula"
+  | "vascular_arcades"
+  | "periphery";
 
 export type Finding = {
   disease: DiseaseKey;
@@ -40,7 +48,13 @@ export type Explanation = {
 
 export type Urgency = "routine" | "planned" | "soon" | "urgent" | "emergency";
 
-export type RecommendationBlock = { urgency: Urgency; timeframe: string; headline: string; actions: string[]; exams: string[] };
+export type RecommendationBlock = {
+  urgency: Urgency;
+  timeframe: string;
+  headline: string;
+  actions: string[];
+  exams: string[];
+};
 
 export type Recommendations = {
   urgency: Urgency;
@@ -53,7 +67,11 @@ export type Recommendations = {
   red_flags: string[];
 };
 
-export type ModelResult = { result?: InferenceResult; explanation?: Explanation; recommendations?: Recommendations };
+export type ModelResult = {
+  result?: InferenceResult;
+  explanation?: Explanation;
+  recommendations?: Recommendations;
+};
 
 export const DISEASE_ORDER: DiseaseKey[] = ["dr", "glaucoma", "cataract"];
 
@@ -81,22 +99,37 @@ export type Interpretation = {
 };
 
 type T = (key: string) => string;
-const pct = (value: number) => Math.max(0, Math.min(100, Math.round(value * 100)));
+const pct = (value: number) =>
+  Math.max(0, Math.min(100, Math.round(value * 100)));
 
 /** Status of one disease: the API's screening decision when present, otherwise the legacy flags. */
-export function diseaseStatus(result: InferenceResult | null | undefined, key: DiseaseKey): ScreeningStatus {
+export function diseaseStatus(
+  result: InferenceResult | null | undefined,
+  key: DiseaseKey
+): ScreeningStatus {
   const st = result?.screening?.[key]?.status;
   if (st === "positive" || st === "negative" || st === "uncertain") return st;
-  if (key === "dr") return result?.dr ? (result.dr.positive ? "positive" : "negative") : (result?.dr_grade?.class ?? 0) >= 1 ? "positive" : "negative";
+  if (key === "dr")
+    return result?.dr
+      ? result.dr.positive
+        ? "positive"
+        : "negative"
+      : (result?.dr_grade?.class ?? 0) >= 1
+        ? "positive"
+        : "negative";
   return result?.[key]?.positive ? "positive" : "negative";
 }
 
 /** Probability shown for a disease (0..100) — the same number the API's decision was made on. */
-export function diseaseValue(result: InferenceResult | null | undefined, key: DiseaseKey): number {
+export function diseaseValue(
+  result: InferenceResult | null | undefined,
+  key: DiseaseKey
+): number {
   const sc = result?.screening?.[key]?.probability;
   if (typeof sc === "number") return pct(sc);
   if (key === "dr") {
-    if (typeof result?.dr?.probability === "number") return pct(result.dr.probability);
+    if (typeof result?.dr?.probability === "number")
+      return pct(result.dr.probability);
     const probs = result?.dr_grade?.probabilities ?? [1, 0, 0, 0, 0];
     return pct(probs.slice(1).reduce((sum, p) => sum + p, 0));
   }
@@ -105,51 +138,87 @@ export function diseaseValue(result: InferenceResult | null | undefined, key: Di
 
 /** High risk = anything that needs an ophthalmologist: a positive finding OR an inconclusive one. */
 export function isHighRisk(result?: InferenceResult | null) {
-  return DISEASE_ORDER.some((k) => diseaseStatus(result, k) !== "negative");
+  return DISEASE_ORDER.some(k => diseaseStatus(result, k) !== "negative");
 }
 
-export function interpret(result: InferenceResult | null | undefined, t: T): Interpretation {
-  const drProbabilities = result?.dr_grade?.probabilities?.length ? result.dr_grade.probabilities : [1, 0, 0, 0, 0];
-  const status = { dr: diseaseStatus(result, "dr"), glaucoma: diseaseStatus(result, "glaucoma"), cataract: diseaseStatus(result, "cataract") };
-  const value = { dr: diseaseValue(result, "dr"), glaucoma: diseaseValue(result, "glaucoma"), cataract: diseaseValue(result, "cataract") };
-  const drValue = value.dr, glaucomaValue = value.glaucoma, cataractValue = value.cataract;
+export function interpret(
+  result: InferenceResult | null | undefined,
+  t: T
+): Interpretation {
+  const drProbabilities = result?.dr_grade?.probabilities?.length
+    ? result.dr_grade.probabilities
+    : [1, 0, 0, 0, 0];
+  const status = {
+    dr: diseaseStatus(result, "dr"),
+    glaucoma: diseaseStatus(result, "glaucoma"),
+    cataract: diseaseStatus(result, "cataract"),
+  };
+  const value = {
+    dr: diseaseValue(result, "dr"),
+    glaucoma: diseaseValue(result, "glaucoma"),
+    cataract: diseaseValue(result, "cataract"),
+  };
+  const drValue = value.dr,
+    glaucomaValue = value.glaucoma,
+    cataractValue = value.cataract;
   const highRisk = isHighRisk(result);
   const grade = result?.dr_grade?.class ?? 0;
-  const label = { dr: t("drName"), glaucoma: t("glaucomaName"), cataract: t("cataractName") };
+  const label = {
+    dr: t("drName"),
+    glaucoma: t("glaucomaName"),
+    cataract: t("cataractName"),
+  };
 
   let statusTitle = t("noDr");
-  let statusDetail = t("healthyRetina").replace("{dr}", String(drValue)).replace("{gl}", String(glaucomaValue)).replace("{cat}", String(cataractValue))
-    .replace("{grade}", "0").replace("{confidence}", String(pct(drProbabilities[0] ?? 1)));
+  let statusDetail = t("healthyRetina")
+    .replace("{dr}", String(drValue))
+    .replace("{gl}", String(glaucomaValue))
+    .replace("{cat}", String(cataractValue))
+    .replace("{grade}", "0")
+    .replace("{confidence}", String(pct(drProbabilities[0] ?? 1)));
   const detectedConditions: string[] = [];
 
   if (status.dr === "positive") {
     statusTitle = t("drDetected");
-    statusDetail = grade >= 1
-      ? t(grade === 1 ? "gradeMild" : grade === 2 ? "gradeModerate" : "gradeSevere").replace("{grade}", String(grade))
-      : t("drDetectedNoStage");
+    statusDetail =
+      grade >= 1
+        ? t(
+            grade === 1
+              ? "gradeMild"
+              : grade === 2
+                ? "gradeModerate"
+                : "gradeSevere"
+          ).replace("{grade}", String(grade))
+        : t("drDetectedNoStage");
     detectedConditions.push(t("drDetected"));
   }
   if (status.glaucoma === "positive") {
     detectedConditions.push(t("glaucomaDetected"));
     if (detectedConditions.length === 1) {
       statusTitle = t("glaucomaDetected");
-      statusDetail = t("glaucomaDetail").replace("{value}", String(glaucomaValue));
+      statusDetail = t("glaucomaDetail").replace(
+        "{value}",
+        String(glaucomaValue)
+      );
     }
   }
   if (status.cataract === "positive") {
     detectedConditions.push(t("cataractDetected"));
     if (detectedConditions.length === 1) {
       statusTitle = t("cataractDetected");
-      statusDetail = t("cataractDetail").replace("{value}", String(cataractValue));
+      statusDetail = t("cataractDetail").replace(
+        "{value}",
+        String(cataractValue)
+      );
     }
   }
   if (detectedConditions.length > 1) {
     statusTitle = t("multipleDetected");
     statusDetail = `${t("detectedConditions")}: ${detectedConditions.join(", ")}. ${t("comprehensiveExam")}`;
   }
-  const unsure = DISEASE_ORDER.filter((k) => status[k] === "uncertain");
+  const unsure = DISEASE_ORDER.filter(k => status[k] === "uncertain");
   if (unsure.length) {
-    const list = unsure.map((k) => `${label[k]} ${value[k]}%`).join(", ");
+    const list = unsure.map(k => `${label[k]} ${value[k]}%`).join(", ");
     if (!detectedConditions.length) {
       statusTitle = t("uncertainTitle");
       statusDetail = t("uncertainDetail").replace("{list}", list);
@@ -158,7 +227,12 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
     }
   }
 
-  const posNeg = (st: ScreeningStatus) => (st === "positive" ? t("positive") : st === "uncertain" ? t("uncertainShort") : t("negative"));
+  const posNeg = (st: ScreeningStatus) =>
+    st === "positive"
+      ? t("positive")
+      : st === "uncertain"
+        ? t("uncertainShort")
+        : t("negative");
   const metrics: Metric[] = [
     {
       key: "dr",
@@ -167,8 +241,16 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
       positive: status.dr === "positive",
       status: status.dr,
       tone: "amber",
-      note: result?.dr_grade ? t("drProbability").replace("{value}", String(drValue)).replace("{grade}", String(grade)) : t("noResult"),
-      detail: result?.dr_grade ? drProbabilities.map((p, i) => `${t("grade")} ${i}: ${pct(p)}%`).join(", ") : null,
+      note: result?.dr_grade
+        ? t("drProbability")
+            .replace("{value}", String(drValue))
+            .replace("{grade}", String(grade))
+        : t("noResult"),
+      detail: result?.dr_grade
+        ? drProbabilities
+            .map((p, i) => `${t("grade")} ${i}: ${pct(p)}%`)
+            .join(", ")
+        : null,
     },
     {
       key: "glaucoma",
@@ -177,7 +259,9 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
       positive: status.glaucoma === "positive",
       status: status.glaucoma,
       tone: "blue",
-      note: result?.glaucoma ? `${t("probability").replace("{value}", String(glaucomaValue))} · ${posNeg(status.glaucoma)}` : t("noResult"),
+      note: result?.glaucoma
+        ? `${t("probability").replace("{value}", String(glaucomaValue))} · ${posNeg(status.glaucoma)}`
+        : t("noResult"),
       detail: null,
     },
     {
@@ -187,7 +271,9 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
       positive: status.cataract === "positive",
       status: status.cataract,
       tone: "violet",
-      note: result?.cataract ? `${t("probability").replace("{value}", String(cataractValue))} · ${posNeg(status.cataract)}` : t("noResult"),
+      note: result?.cataract
+        ? `${t("probability").replace("{value}", String(cataractValue))} · ${posNeg(status.cataract)}`
+        : t("noResult"),
       detail: null,
     },
   ];
@@ -201,6 +287,8 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
     drProbabilities,
     recommendationTitle: highRisk ? t("referDilated") : t("routine"),
     recommendationDetail: highRisk ? t("confirmFollowup") : t("routineDetail"),
-    hasResult: Boolean(result && (result.dr_grade || result.glaucoma || result.cataract)),
+    hasResult: Boolean(
+      result && (result.dr_grade || result.glaucoma || result.cataract)
+    ),
   };
 }

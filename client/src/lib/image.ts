@@ -2,7 +2,13 @@
 // that is small enough to keep in the scan history and embed into the PDF report.
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"];
+const ACCEPTED_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/bmp",
+  "image/tiff",
+];
 
 export type ImageCheck = {
   preview: string; // JPEG data URL, longest side <= maxSide
@@ -14,7 +20,12 @@ export type ImageCheck = {
 export function validateImageFile(file: File): "tooLarge" | "notImage" | null {
   if (file.size > MAX_UPLOAD_BYTES) return "tooLarge";
   const byExtension = /\.(jpe?g|png|webp|bmp|tiff?)$/i.test(file.name);
-  if (!(file.type ? ACCEPTED_TYPES.includes(file.type) || file.type.startsWith("image/") : byExtension)) return "notImage";
+  if (
+    !(file.type
+      ? ACCEPTED_TYPES.includes(file.type) || file.type.startsWith("image/")
+      : byExtension)
+  )
+    return "notImage";
   return null;
 }
 
@@ -22,13 +33,22 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("decode")); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("decode"));
+    };
     img.src = url;
   });
 }
 
-export async function inspectImage(file: File, maxSide = 520): Promise<ImageCheck> {
+export async function inspectImage(
+  file: File,
+  maxSide = 520
+): Promise<ImageCheck> {
   const img = await loadImage(file);
   const width = img.naturalWidth;
   const height = img.naturalHeight;
@@ -49,7 +69,8 @@ export async function inspectImage(file: File, maxSide = 520): Promise<ImageChec
   const ch = Math.max(1, Math.round(canvas.height * 0.5));
   const data = ctx.getImageData(cx, cy, cw, ch).data;
   let sum = 0;
-  for (let i = 0; i < data.length; i += 16) sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  for (let i = 0; i < data.length; i += 16)
+    sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
   const mean = sum / (data.length / 16);
 
   const issues: ImageCheck["issues"] = [];
@@ -57,5 +78,10 @@ export async function inspectImage(file: File, maxSide = 520): Promise<ImageChec
   if (mean < 22) issues.push("tooDark");
   if (mean > 235) issues.push("tooBright");
 
-  return { preview: canvas.toDataURL("image/jpeg", 0.82), width, height, issues };
+  return {
+    preview: canvas.toDataURL("image/jpeg", 0.82),
+    width,
+    height,
+    issues,
+  };
 }
