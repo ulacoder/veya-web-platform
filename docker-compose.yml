@@ -1,0 +1,46 @@
+# The whole system on one server inside a clinic or a Kazakhstan data centre: site and API, database, AI, HTTPS, backups.
+# Start: see README.md
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://veya:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/veya
+      SIGNUP_CODE: ${SIGNUP_CODE:?set SIGNUP_CODE in .env}
+      AI_URL: http://ai:8000
+      TRUST_PROXY: "true"
+    depends_on:
+      db: { condition: service_healthy }
+  ai:
+    build: ${VEYA_AI_PATH:-../veya-ai-model}
+    restart: unless-stopped
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: veya
+      POSTGRES_DB: veya
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veya"]
+      interval: 5s
+      retries: 20
+  # One copy a day, the last 30 are kept. Copy ./backups to another machine as well.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { PGHOST: db, PGUSER: veya, PGDATABASE: veya, PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: ["./backups:/backups"]
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: ["sh", "-c", "while true; do f=/backups/veya-$$(date +%Y%m%d-%H%M).dump; if pg_dump -Fc -f $$f.part; then mv $$f.part $$f; ls -t /backups/veya-*.dump | tail -n +31 | xargs -r rm; sleep 86400; else rm -f $$f.part; sleep 300; fi; done"]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to web:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+volumes:
+  data:
+  certificates:

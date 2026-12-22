@@ -182,7 +182,7 @@ img, svg { display: block; }
 .appbar__end { display: flex; align-items: center; gap: 10px; }
 .appbar .avatar:hover { box-shadow: 0 0 0 2px var(--green); }
 .main { padding: 20px 16px calc(var(--tabbar-h) + 32px + env(safe-area-inset-bottom)); outline: none; }
-.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding: 6px 6px env(safe-area-inset-bottom); background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(16px); border-top: 1px solid var(--line); }
+.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding: 6px 6px env(safe-area-inset-bottom); background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(16px); border-top: 1px solid var(--line); }
 .tabbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 12px; color: var(--ink-3); font-size: 12px; font-weight: 550; }
 .tabbar button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabbar button.is-active { color: var(--green); font-weight: 700; }
@@ -652,3 +652,40 @@ img, svg { display: block; }
 .frame-pick__time { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
 .video-note { display: grid; gap: 4px; }
 .video-note p { margin: 0; color: var(--muted, inherit); }
+
+/* =========================================================================
+   Admin panel and sync status
+   ========================================================================= */
+.admin-grid { display: grid; gap: 16px; margin-top: 16px; }
+.admin-h { margin-bottom: 14px; font-size: 17px; font-weight: 650; }
+.admin-days { display: flex; align-items: flex-end; gap: 6px; height: 132px; }
+.admin-days li { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.admin-days i { width: 100%; max-width: 26px; min-height: 2px; border-radius: 5px 5px 2px 2px; background: var(--green); }
+.admin-days b { font-size: 12.5px; font-weight: 650; line-height: 1; }
+.admin-days small { color: var(--ink-3); font-size: 12px; }
+.admin-findings li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.admin-findings strong { margin-left: auto; font-size: 18px; }
+.admin-group { margin-top: 26px; }
+.admin-form { margin-bottom: 14px; }
+.admin-member { flex-wrap: wrap; }
+.admin-member .setting__text { flex-basis: 220px; overflow-wrap: anywhere; }
+.admin-member.is-off .setting__text strong { color: var(--ink-3); text-decoration: line-through; }
+.admin-member__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-issued { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; padding: 16px; border: 1px solid var(--ok-line); border-radius: var(--radius); background: var(--ok-bg); }
+.admin-issued > div { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 200px; }
+.admin-issued code { font-size: 20px; font-weight: 650; user-select: all; }
+.admin-issued small { color: var(--ink-3); font-size: 13.5px; }
+.admin-log ol { max-height: 420px; margin-top: 10px; overflow-y: auto; }
+.admin-log li { display: grid; grid-template-columns: 104px 1fr; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+.admin-log time, .admin-log__target { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.admin-log__target { grid-column: 2; font-size: 13px; overflow-wrap: anywhere; }
+.admin-failed { display: grid; justify-items: start; gap: 12px; }
+.sync { display: flex; align-items: center; gap: 8px; margin: 0 0 22px; padding: 10px 14px; border-radius: var(--radius-sm); color: var(--warn); background: var(--warn-bg); font-size: 14.5px; }
+.sync .link-btn { margin-left: auto; }
+@media (min-width: 900px) {
+  .admin-grid { grid-template-columns: 2fr 1fr; }
+  .admin-log li { grid-template-columns: 104px 1fr auto; }
+  .admin-log__target { grid-column: auto; }
+}
+
+.profile + .group, .page--narrow > .panel + .group { margin-top: 26px; }
