@@ -880,7 +880,7 @@ function HistoryScreen({ history, onSelect }: { history: Patient[]; onSelect: (p
   return (
     <div className="page">
       <header className="page-head page-head--row">
-        <div><h1>{t("history")}</h1><p className="page-head__sub">{t("historyStored")}</p></div>
+        <div><h1>{t("history")}</h1><p className="page-head__sub">{t(activeProfile()?.cloud ? "historyCloud" : "historyStored")}</p></div>
         <div className="page-actions">
           <button className="btn btn--secondary btn--sm" onClick={exportCsv} disabled={!filtered.length}><FileDown size={17} />{t("exportCsv")}</button>
           <button className={`btn btn--sm ${manageMode ? "btn--primary" : "btn--secondary"}`} onClick={() => { setManageMode(!manageMode); setSelectedIds([]); }} aria-pressed={manageMode}>{manageMode ? <Check size={17} /> : <ListChecks size={17} />}{manageMode ? t("doneShort") : t("manageShort")}</button>
