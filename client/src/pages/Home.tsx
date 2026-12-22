@@ -37,6 +37,8 @@ import { interpret, isHighRisk, type Explanation, type InferenceResult, type Mod
 import { inspectImage, validateImageFile, type ImageCheck } from "@/lib/image";
 import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, representativeFrame, type FrameAnswer, type VideoFrame } from "@/lib/video";
 import { downloadReport } from "@/lib/report";
+import { LOCAL_ENDPOINT, requestPrediction, ServerError } from "@/lib/inference";
+import { makeBackup, mergeScans, parseBackup } from "@/lib/backup";
 import { FundusArt } from "@/components/FundusArt";
 import { ExplanationCard, RecommendationCard } from "@/components/Explanation";
 
@@ -128,6 +130,11 @@ const explainTranslations: Record<Language, Record<string, string>> = {
   kk: { explainTitle: "ЖИ негіздемесі", explainOriginal: "Сіздің суретіңіз", explainHeatmap: "ЖИ назар картасы", explainHeatmapHint: "Ашық аймақтар — ЖИ жауабына ең көп әсер еткен сурет бөліктері (Grad-CAM).", explainAttention: "Тор аймақтары бойынша ЖИ назарының үлесі", explainClear: "Белгілер табылмады", explainQuality: "Сурет сапасы", recActions: "Не істеу керек", recExams: "Қабылдаудағы тексерулер", region_optic_disc: "Көру нервінің дискі", region_macula: "Макула", region_vascular_arcades: "Тамыр аркалары", region_periphery: "Шеткі бөлік" },
 };
 function useI18n() { return useContext(LanguageContext) ?? { language: "en" as Language, setLanguage: () => undefined, t: (key: string) => key }; }
+const reliabilityTranslations: Record<Language, Record<string, string>> = {
+  en: { answeredLocally: "The server is unavailable. This answer came from the AI on this laptop.", backup: "Backup of the history", backupHelp: "One file with all screenings. It contains patient data, so keep it in a safe place.", backupSave: "Save", restore: "Restore from a backup", restoreHelp: "Adds screenings from the file. Existing ones stay as they are.", restoreBtn: "Choose file", restored: "Screenings restored: {n}", restoreFailed: "This is not a VEYA backup file.", restoreTooMany: "Only the 100 latest screenings fit in this browser. Keep the backup file.", backupEmpty: "There are no saved screenings yet." },
+  ru: { answeredLocally: "Сервер недоступен. Ответ дал ИИ на этом ноутбуке.", backup: "Резервная копия истории", backupHelp: "Один файл со всеми скринингами. В нём данные пациентов, храните его в надёжном месте.", backupSave: "Сохранить", restore: "Восстановить из копии", restoreHelp: "Добавит скрининги из файла. Те, что уже есть, не изменятся.", restoreBtn: "Выбрать файл", restored: "Восстановлено скринингов: {n}", restoreFailed: "Это не файл резервной копии VEYA.", restoreTooMany: "В браузере помещаются только 100 последних скринингов. Сохраните файл копии.", backupEmpty: "Сохранённых скринингов пока нет." },
+  kk: { answeredLocally: "Сервер қолжетімсіз. Жауапты осы ноутбуктегі ЖИ берді.", backup: "Тарихтың сақтық көшірмесі", backupHelp: "Барлық скринингтер бір файлда. Онда пациент деректері бар, қауіпсіз жерде сақтаңыз.", backupSave: "Сақтау", restore: "Көшірмеден қалпына келтіру", restoreHelp: "Файлдағы скринингтерді қосады. Бұрыннан барлары өзгермейді.", restoreBtn: "Файл таңдау", restored: "Қалпына келтірілген скринингтер: {n}", restoreFailed: "Бұл VEYA сақтық көшірмесінің файлы емес.", restoreTooMany: "Браузерге тек соңғы 100 скрининг сыяды. Көшірме файлын сақтап қойыңыз.", backupEmpty: "Сақталған скринингтер әлі жоқ." },
+};
 const uiTranslations: Record<Language, Record<string, string>> = {
   en: { routineDetail: "No signs detected. Repeat screening in 12 months, or earlier if symptoms appear.", greetMorning: "Good morning", greetAfternoon: "Good afternoon", greetEvening: "Good evening", greetNight: "Good night", connectedShort: "Connected", vsYesterday: "{value} vs yesterday", noData: "No data yet", todayWord: "Today", yesterdayWord: "Yesterday", exporting: "Preparing PDF…", pdfReady: "Report saved: {name}", pdfFailed: "Could not create the PDF. Check the connection and try again.", fileTooLarge: "The file is larger than 10 MB. Choose a smaller image.", fileNotImage: "This file is not an image. Use JPG or PNG.", fileUnreadable: "The image could not be opened. Save it as JPG or PNG and try again.", qualityCheck: "Check image quality", issue_lowResolution: "Low resolution — the model works best from 512 px.", issue_tooDark: "The image is very dark — the retina may not be visible.", issue_tooBright: "The image is overexposed.", timeout: "The AI service did not respond within 2 minutes.", networkError: "Could not reach the AI service.", serverError: "The AI service returned an error", invalidResponse: "The AI service returned an unexpected response.", checkEndpoint: "Check the API endpoint in Settings and try again.", coldStart: "Waking up the AI server — the first analysis can take up to a minute.", cancel: "Cancel", storageFull: "Browser storage is full — the image was not saved with this scan.", savedToHistory: "Saved to history", openHistory: "Open history", analysisTimeLabel: "Analysis time {value} s", deleteConfirm: "Delete {count} selected scan(s)? This cannot be undone.", deleteOne: "Delete scan", deleteOneConfirm: "Delete this scan? This cannot be undone.", deleted: "Scan deleted", deleteFailed: "Could not delete the scan", testConnection: "Test connection", testing: "Checking…", reachable: "AI server is reachable", unreachable: "AI server is not reachable", connectionHelp: "Checks that the inference server answers. The first request after idle can take up to a minute.", statusUnknown: "NOT CHECKED", statusOnline: "ONLINE", statusOffline: "OFFLINE", autoUpload: "Auto-analyze after capture", autoUploadHelp: "Start AI screening as soon as a good-quality image is chosen", lastChecked: "Last checked {time}", notChecked: "Not checked yet", showDemo: "Show demo records", showDemoHelp: "Sample patients on the dashboard and in history", dataSection: "DATA", clearHistory: "Clear my scan history", clearHistoryHelp: "Removes scans saved in this browser for your profile", clearHistoryConfirm: "Delete all saved scans in this browser? This cannot be undone.", historyCleared: "History cleared", clearBtn: "Clear", logout: "Log out", help: "Help", helpTitle: "How to run a screening", helpStep1: "Enter the patient’s name, age and ID. Notes go into the PDF report.", helpStep2: "Choose the eye (OD — right, OS — left) and upload a centered fundus image with the optic disc visible.", helpStep3: "Run the AI screening. The model checks for diabetic retinopathy, glaucoma and cataract.", helpStep4: "Save the PDF report, attach it to the patient record and refer high-risk patients to an ophthalmologist.", helpSignalsTitle: "What the model checks", helpSignals: "Diabetic retinopathy grades 0–4, glaucoma and cataract probability. A result is flagged as high risk when any condition is positive.", helpDisclaimerTitle: "Important", helpDisclaimer: "VEYA is a screening support tool, not a diagnosis. Every result must be confirmed by an ophthalmologist.", close: "Close", demoAuthNote: "Demo sign-in: profiles are stored in this browser only.", noScansYet: "No screenings yet. Start your first one.", notesLabel: "Notes", csvExported: "History exported", noDetailStored: "Detailed AI output is not stored for this record.", ageYears: "{value} y.o." },
   ru: { routineDetail: "Признаков не выявлено. Повторный скрининг через 12 месяцев или раньше при появлении симптомов.", greetMorning: "Доброе утро", greetAfternoon: "Добрый день", greetEvening: "Добрый вечер", greetNight: "Доброй ночи", connectedShort: "Подключено", vsYesterday: "{value} к вчера", noData: "Пока нет данных", todayWord: "Сегодня", yesterdayWord: "Вчера", exporting: "Готовим PDF…", pdfReady: "Отчёт сохранён: {name}", pdfFailed: "Не удалось создать PDF. Проверьте подключение и попробуйте снова.", fileTooLarge: "Файл больше 10 МБ. Выберите изображение поменьше.", fileNotImage: "Это не изображение. Используйте JPG или PNG.", fileUnreadable: "Не удалось открыть изображение. Сохраните его как JPG или PNG и повторите.", qualityCheck: "Проверьте качество", issue_lowResolution: "Низкое разрешение — модель лучше работает от 512 px.", issue_tooDark: "Снимок очень тёмный — сетчатка может быть не видна.", issue_tooBright: "Снимок пересвечен.", timeout: "AI-сервис не ответил за 2 минуты.", networkError: "Не удалось связаться с AI-сервисом.", serverError: "AI-сервис вернул ошибку", invalidResponse: "AI-сервис вернул неожиданный ответ.", checkEndpoint: "Проверьте API endpoint в Настройках и повторите.", coldStart: "Запускаем AI-сервер — первый анализ может занять до минуты.", cancel: "Отмена", storageFull: "Память браузера заполнена — снимок не сохранён в истории.", savedToHistory: "Сохранено в историю", openHistory: "Открыть историю", analysisTimeLabel: "Время анализа {value} с", deleteConfirm: "Удалить выбранные сканы ({count})? Это действие нельзя отменить.", deleteOne: "Удалить скан", deleteOneConfirm: "Удалить этот скан? Это действие нельзя отменить.", deleted: "Скан удалён", deleteFailed: "Не удалось удалить скан", testConnection: "Проверить связь", testing: "Проверяем…", reachable: "AI-сервер доступен", unreachable: "AI-сервер недоступен", connectionHelp: "Проверяет, что сервер анализа отвечает. Первый запрос после простоя может занять до минуты.", statusUnknown: "НЕ ПРОВЕРЕНО", statusOnline: "ОНЛАЙН", statusOffline: "ОФЛАЙН", autoUpload: "Автоанализ после снимка", autoUploadHelp: "Запускать AI-скрининг сразу после выбора качественного снимка", lastChecked: "Последняя проверка: {time}", notChecked: "Ещё не проверялась", showDemo: "Показывать демо-записи", showDemoHelp: "Примеры пациентов на главной и в истории", dataSection: "ДАННЫЕ", clearHistory: "Очистить историю сканов", clearHistoryHelp: "Удаляет сканы, сохранённые в этом браузере для вашего профиля", clearHistoryConfirm: "Удалить все сохранённые сканы в этом браузере? Действие нельзя отменить.", historyCleared: "История очищена", clearBtn: "Очистить", logout: "Выйти", help: "Помощь", helpTitle: "Как провести скрининг", helpStep1: "Введите имя, возраст и ID пациента. Заметки попадут в PDF-отчёт.", helpStep2: "Выберите глаз (OD — правый, OS — левый) и загрузите центрированный снимок глазного дна с видимым диском зрительного нерва.", helpStep3: "Запустите AI-скрининг. Модель проверяет признаки диабетической ретинопатии, глаукомы и катаракты.", helpStep4: "Сохраните PDF-отчёт, приложите его к карте пациента и направьте пациентов с высоким риском к офтальмологу.", helpSignalsTitle: "Что проверяет модель", helpSignals: "Стадии диабетической ретинопатии 0–4, вероятность глаукомы и катаракты. Результат отмечается как высокий риск, если любое состояние положительное.", helpDisclaimerTitle: "Важно", helpDisclaimer: "VEYA — инструмент поддержки скрининга, а не диагноз. Каждый результат должен подтвердить офтальмолог.", close: "Закрыть", demoAuthNote: "Демо-вход: профили хранятся только в этом браузере.", noScansYet: "Скринингов пока нет. Начните первый.", notesLabel: "Заметки", csvExported: "История выгружена", noDetailStored: "Подробный ответ AI для этой записи не сохранён.", ageYears: "{value} лет" },
@@ -204,15 +211,6 @@ function saveScan(scan: Patient) {
 
 async function deleteScan(scan: Patient): Promise<boolean> {
   if (scan.source !== "live") return false;
-  // Records that came from the cloud API carry a server id; local records are removed only from this browser.
-  if (scan.recordId && !scan.recordId.startsWith("local-")) {
-    try {
-      const response = await fetch(`/api/scans?id=${encodeURIComponent(scan.recordId)}`, { method: "DELETE" });
-      if (!response.ok && response.status !== 404) return false;
-    } catch {
-      return false;
-    }
-  }
   const key = scanKey(scan);
   writeScans(readSavedScans().filter((item) => scanKey(item) !== key));
   notifyHistory();
@@ -489,14 +487,13 @@ function Analysis({ onBack, onOpenHistory }: { onBack: () => void; onOpenHistory
     let timedOut = false;
     const slowTimer = window.setTimeout(() => setSlowHint(true), 8000);
     const frames = (videoFrames?.frames ?? []).filter((f) => pickedFrames.includes(f.time));
-    const timeoutTimer = window.setTimeout(() => { timedOut = true; controller.abort(); }, 120_000 + Math.max(0, frames.length - 1) * 45_000);
+    const timeoutTimer = window.setTimeout(() => { timedOut = true; controller.abort(); }, 240_000 + Math.max(0, frames.length - 1) * 45_000);
     const started = performance.now();
+    let answeredLocally = false;
     const predict = async (upload: File) => {
-      const payload = new FormData();
-      payload.append("file", upload);
-      const response = await fetch(withLanguage(readInferenceEndpoint(), language), { method: "POST", body: payload, signal: controller.signal });
-      if (!response.ok) throw new Error(`${t("serverError")} (HTTP ${response.status}).`);
-      return (await response.json()) as ModelResult & InferenceResult;
+      const { data, via } = await requestPrediction<ModelResult & InferenceResult>(upload, { endpoint: withLanguage(readInferenceEndpoint(), language), localEndpoint: withLanguage(LOCAL_ENDPOINT, language), signal: controller.signal });
+      if (via === "local") answeredLocally = true;
+      return data;
     };
     try {
       let data: ModelResult & InferenceResult;
@@ -561,11 +558,12 @@ function Analysis({ onBack, onOpenHistory }: { onBack: () => void; onOpenHistory
         video: videoSummary,
       };
       if (!saveScan(scan)) toast.warning(t("storageFull"));
+      if (answeredLocally) toast.info(t("answeredLocally"));
       setSavedScan(scan);
       setStep(4);
     } catch (error) {
       if (controller.signal.aborted && !timedOut) return;
-      const message = timedOut ? t("timeout") : error instanceof TypeError ? t("networkError") : error instanceof Error ? error.message : t("networkError");
+      const message = timedOut ? t("timeout") : error instanceof ServerError ? `${t("serverError")} (HTTP ${error.status}).` : error instanceof TypeError || (error instanceof Error && error.name === "AbortError") ? t("networkError") : error instanceof Error ? error.message : t("networkError");
       setScanError(`${message} ${t("checkEndpoint")}`);
     } finally {
       window.clearTimeout(slowTimer);
@@ -835,6 +833,35 @@ function SettingsScreen({ onTab, onHelp, showDemo, onShowDemo, onLogout }: { onT
       window.clearTimeout(timer);
     }
   };
+  const backupInput = useRef<HTMLInputElement>(null);
+  const saveBackup = () => {
+    const scans = readSavedScans();
+    if (!scans.length) { toast.info(t("backupEmpty")); return; }
+    const url = URL.createObjectURL(new Blob([makeBackup(scans)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `veya-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
+  const restoreBackup = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const before = readSavedScans();
+      const { scans, added } = mergeScans(before, parseBackup<Patient>(await file.text()), scanKey);
+      const complete = writeScans(scans);
+      notifyHistory();
+      toast.success(t("restored").replace("{n}", String(Math.min(added, Math.max(0, readSavedScans().length - before.length)))));
+      if (scans.length > 100) toast.warning(t("restoreTooMany"));
+      else if (!complete) toast.warning(t("storageFull"));
+    } catch {
+      toast.error(t("restoreFailed"));
+    }
+  };
   const clearHistory = () => { if (!window.confirm(t("clearHistoryConfirm"))) return; writeScans([]); notifyHistory(); toast.success(t("historyCleared")); };
   const statusLabel = connection === "online" ? t("statusOnline") : connection === "offline" ? t("statusOffline") : connection === "testing" ? t("testing") : t("statusUnknown");
   return (
@@ -860,6 +887,8 @@ function SettingsScreen({ onTab, onHelp, showDemo, onShowDemo, onLogout }: { onT
         <div className="group__head"><h2>{t("secData")}</h2></div>
         <div className="group__body">
           <SettingRow icon={<UsersRound size={18} />} tone="violet" title={t("showDemo")} detail={t("showDemoHelp")}><Switch checked={showDemo} onChange={() => onShowDemo(!showDemo)} label={t("showDemo")} /></SettingRow>
+          <SettingRow icon={<Download size={18} />} title={t("backup")} detail={t("backupHelp")}><button className="btn btn--secondary btn--sm" onClick={saveBackup}>{t("backupSave")}</button></SettingRow>
+          <SettingRow icon={<Upload size={18} />} title={t("restore")} detail={t("restoreHelp")}><button className="btn btn--secondary btn--sm" onClick={() => backupInput.current?.click()}>{t("restoreBtn")}</button><input ref={backupInput} type="file" accept="application/json,.json" hidden onChange={(event) => void restoreBackup(event)} /></SettingRow>
           <SettingRow icon={<Trash2 size={18} />} tone="red" title={t("clearHistory")} detail={t("clearHistoryHelp")}><button className="btn btn--danger btn--sm" onClick={clearHistory}>{t("clearBtn")}</button></SettingRow>
         </div>
       </section>
@@ -1063,7 +1092,7 @@ export default function Home() {
   const [savedScans, setSavedScans] = useState<Patient[]>(() => readSavedScans());
   const [, setProfileVersion] = useState(0);
   const [demo] = useState(demoPatients);
-  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
+  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : reliabilityTranslations[language][key] || videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
 
   useEffect(() => { const refresh = () => { setSavedScans(readSavedScans()); setProfileVersion((v) => v + 1); }; refresh(); window.addEventListener("veya-history-updated", refresh); window.addEventListener("storage", refresh); return () => { window.removeEventListener("veya-history-updated", refresh); window.removeEventListener("storage", refresh); }; }, [profile?.id]);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
