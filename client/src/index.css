@@ -182,7 +182,7 @@ img, svg { display: block; }
 .appbar__end { display: flex; align-items: center; gap: 10px; }
 .appbar .avatar:hover { box-shadow: 0 0 0 2px var(--green); }
 .main { padding: 20px 16px calc(var(--tabbar-h) + 32px + env(safe-area-inset-bottom)); outline: none; }
-.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding: 6px 6px env(safe-area-inset-bottom); background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(16px); border-top: 1px solid var(--line); }
+.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding: 6px 6px env(safe-area-inset-bottom); background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(16px); border-top: 1px solid var(--line); }
 .tabbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 12px; color: var(--ink-3); font-size: 12px; font-weight: 550; }
 .tabbar button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabbar button.is-active { color: var(--green); font-weight: 700; }
@@ -687,3 +687,5 @@ img, svg { display: block; }
   .admin-log li { grid-template-columns: 104px 1fr auto; }
   .admin-log__target { grid-column: auto; }
 }
+
+.profile + .group, .page--narrow > .panel + .group { margin-top: 26px; }
