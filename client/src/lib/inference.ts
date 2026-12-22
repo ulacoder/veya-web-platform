@@ -30,7 +30,9 @@ async function send<T>(url: string, file: File, fetchImpl: typeof fetch, timeout
   try {
     const body = new FormData();
     body.append("file", file);
-    const response = await fetchImpl(url, { method: "POST", body, signal: controller.signal });
+    // On a clinic's own server the AI sits behind the same address and login, which needs this header.
+    const ownServer = typeof location !== "undefined" && url.startsWith(`${location.origin}/api/`);
+    const response = await fetchImpl(url, { method: "POST", body, signal: controller.signal, ...(ownServer ? { headers: { "X-Veya": "1" } } : {}) });
     if (!response.ok) throw new ServerError(response.status);
     return (await response.json()) as T;
   } finally {

@@ -24,6 +24,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   TriangleAlert,
   Upload,
@@ -39,20 +40,23 @@ import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, representativeFrame, t
 import { downloadReport } from "@/lib/report";
 import { LOCAL_ENDPOINT, requestPrediction, ServerError } from "@/lib/inference";
 import { makeBackup, mergeScans, parseBackup } from "@/lib/backup";
+import { api, ApiError, cloudState, isPending, joinScans, sendPending, type CloudState, type CloudUser } from "@/lib/cloud";
+import AdminScreen from "@/pages/Admin";
 import { FundusArt } from "@/components/FundusArt";
 import { ExplanationCard, RecommendationCard } from "@/components/Explanation";
 
-type TabKey = "dashboard" | "analysis" | "history" | "settings" | "profile";
+type TabKey = "dashboard" | "analysis" | "history" | "admin" | "settings" | "profile";
 type RiskFilter = "All" | "High risk" | "Normal";
 type Language = "en" | "ru" | "kk";
 const LanguageContext = createContext<{ language: Language; setLanguage: (language: Language) => void; t: (key: string) => string } | null>(null);
-type Profile = { id: string; name: string; email: string; password: string; hospital: string };
+type Profile = { id: string; name: string; email: string; password: string; hospital: string; cloud?: boolean; role?: "admin" | "doctor" };
 const AUTH_USERS_KEY = "veya_mock_users";
 const ACTIVE_PROFILE_KEY = "veya_active_profile";
 function readProfiles(): Profile[] { try { const value = JSON.parse(localStorage.getItem(AUTH_USERS_KEY) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function activeProfile(): Profile | null { const id = localStorage.getItem(ACTIVE_PROFILE_KEY); return readProfiles().find((profile) => profile.id === id) || null; }
 function profileInitials(name: string) { return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "DR"; }
-const DEFAULT_INFERENCE_ENDPOINT = import.meta.env.VITE_INFERENCE_API_URL || "https://veya-inference.onrender.com/predict";
+// A clinic's own server sets a path such as /api/predict, so the address follows the site.
+const DEFAULT_INFERENCE_ENDPOINT = new URL(import.meta.env.VITE_INFERENCE_API_URL || "https://veya-inference.onrender.com/predict", window.location.origin).toString();
 const ENDPOINT_STORAGE_KEY = "veya_api_endpoint";
 const ENDPOINT_VERSION_KEY = "veya_api_endpoint_version";
 const ENDPOINT_VERSION = "2"; // bump to move every device back to DEFAULT_INFERENCE_ENDPOINT
@@ -135,6 +139,11 @@ const reliabilityTranslations: Record<Language, Record<string, string>> = {
   ru: { answeredLocally: "Сервер недоступен. Ответ дал ИИ на этом ноутбуке.", backup: "Резервная копия истории", backupHelp: "Один файл со всеми скринингами. В нём данные пациентов, храните его в надёжном месте.", backupSave: "Сохранить", restore: "Восстановить из копии", restoreHelp: "Добавит скрининги из файла. Те, что уже есть, не изменятся.", restoreBtn: "Выбрать файл", restored: "Восстановлено скринингов: {n}", restoreFailed: "Это не файл резервной копии VEYA.", restoreTooMany: "В браузере помещаются только 100 последних скринингов. Сохраните файл копии.", backupEmpty: "Сохранённых скринингов пока нет." },
   kk: { answeredLocally: "Сервер қолжетімсіз. Жауапты осы ноутбуктегі ЖИ берді.", backup: "Тарихтың сақтық көшірмесі", backupHelp: "Барлық скринингтер бір файлда. Онда пациент деректері бар, қауіпсіз жерде сақтаңыз.", backupSave: "Сақтау", restore: "Көшірмеден қалпына келтіру", restoreHelp: "Файлдағы скринингтерді қосады. Бұрыннан барлары өзгермейді.", restoreBtn: "Файл таңдау", restored: "Қалпына келтірілген скринингтер: {n}", restoreFailed: "Бұл VEYA сақтық көшірмесінің файлы емес.", restoreTooMany: "Браузерге тек соңғы 100 скрининг сыяды. Көшірме файлын сақтап қойыңыз.", backupEmpty: "Сақталған скринингтер әлі жоқ." },
 };
+const cloudTranslations: Record<Language, Record<string, string>> = {
+  en: { admin: "Admin", historyCloud: "Screenings are saved in the clinic database.", cloudUnreachable: "The server is not answering. Check the internet and try again.", passwordTitle: "Password", passwordCurrent: "Current password", passwordNew: "New password", passwordShort: "At least 10 characters.", passwordSave: "Change password", passwordChanged: "Password changed. Other devices are signed out.", wrongCredentials: "Incorrect email or password.", wrongPassword: "The current password is wrong.", samePassword: "The new password must be different.", wrongCode: "Wrong access code.", signupClosed: "Creating clinics is turned off on this server.", tooManyAttempts: "Too many attempts. Wait 15 minutes.", emailTaken: "This email is already registered.", checkFields: "Check the fields.", newClinic: "Connect a clinic", newClinicHelp: "You become the administrator and add your doctors yourself.", cloudSubtitle: "Use the email and password your administrator gave you.", deviceSubtitle: "This profile lives only on this device.", accessCode: "Access code from VEYA", useDevice: "Profile on this device", useCloud: "Clinic account", cloudAuthNote: "Screenings are saved in the clinic database.", firstPassword: "Set your password", firstPasswordHelp: "The password from the administrator is temporary.", signInAgain: "Please sign in again. Unsent screenings are kept on this device.", logoutPending: "Screenings not sent yet: {n}. They stay on this device until you sign in here again. Log out?", syncWaiting: "Waiting to be sent to the database: {n}. They are safe on this device.", syncOffline: "No connection to the database. You can keep working.", syncRefused: "The database refused a screening. It is kept on this device; make a backup in Settings.", syncNow: "Send now" },
+  ru: { admin: "Админ", historyCloud: "Скрининги сохраняются в базе клиники.", cloudUnreachable: "Сервер не отвечает. Проверьте интернет и попробуйте ещё раз.", passwordTitle: "Пароль", passwordCurrent: "Текущий пароль", passwordNew: "Новый пароль", passwordShort: "Не меньше 10 символов.", passwordSave: "Сменить пароль", passwordChanged: "Пароль изменён. На других устройствах выполнен выход.", wrongCredentials: "Неверный email или пароль.", wrongPassword: "Текущий пароль неверный.", samePassword: "Новый пароль должен отличаться.", wrongCode: "Неверный код доступа.", signupClosed: "На этом сервере создание клиник выключено.", tooManyAttempts: "Слишком много попыток. Подождите 15 минут.", emailTaken: "Этот email уже зарегистрирован.", checkFields: "Проверьте поля.", newClinic: "Подключить клинику", newClinicHelp: "Вы станете администратором и сами добавите врачей.", cloudSubtitle: "Введите email и пароль, которые выдал администратор клиники.", deviceSubtitle: "Этот профиль хранится только на этом устройстве.", accessCode: "Код доступа от VEYA", useDevice: "Профиль на этом устройстве", useCloud: "Аккаунт клиники", cloudAuthNote: "Скрининги сохраняются в базе клиники.", firstPassword: "Задайте свой пароль", firstPasswordHelp: "Пароль от администратора временный.", signInAgain: "Войдите ещё раз. Неотправленные скрининги остались на этом устройстве.", logoutPending: "Ещё не отправлено скринингов: {n}. Они останутся на этом устройстве до вашего следующего входа. Выйти?", syncWaiting: "Ждут отправки в базу: {n}. На этом устройстве они сохранены.", syncOffline: "Нет связи с базой. Работать можно дальше.", syncRefused: "База не приняла скрининг. Он сохранён на устройстве, сделайте резервную копию в настройках.", syncNow: "Отправить" },
+  kk: { admin: "Әкімші", historyCloud: "Скринингтер клиника базасында сақталады.", cloudUnreachable: "Сервер жауап бермейді. Интернетті тексеріп, қайталап көріңіз.", passwordTitle: "Құпиясөз", passwordCurrent: "Қазіргі құпиясөз", passwordNew: "Жаңа құпиясөз", passwordShort: "Кемінде 10 таңба.", passwordSave: "Құпиясөзді өзгерту", passwordChanged: "Құпиясөз өзгертілді. Басқа құрылғылардан шығарылды.", wrongCredentials: "Email немесе құпиясөз қате.", wrongPassword: "Қазіргі құпиясөз қате.", samePassword: "Жаңа құпиясөз басқаша болуы керек.", wrongCode: "Рұқсат коды қате.", signupClosed: "Бұл серверде клиника қосу өшірілген.", tooManyAttempts: "Әрекет тым көп. 15 минут күтіңіз.", emailTaken: "Бұл email бұрын тіркелген.", checkFields: "Өрістерді тексеріңіз.", newClinic: "Клиниканы қосу", newClinicHelp: "Сіз әкімші боласыз және дәрігерлерді өзіңіз қосасыз.", cloudSubtitle: "Клиника әкімшісі берген email мен құпиясөзді енгізіңіз.", deviceSubtitle: "Бұл профиль тек осы құрылғыда сақталады.", accessCode: "VEYA рұқсат коды", useDevice: "Осы құрылғыдағы профиль", useCloud: "Клиника аккаунты", cloudAuthNote: "Скринингтер клиника базасында сақталады.", firstPassword: "Өз құпиясөзіңізді қойыңыз", firstPasswordHelp: "Әкімші берген құпиясөз уақытша.", signInAgain: "Қайта кіріңіз. Жіберілмеген скринингтер осы құрылғыда қалды.", logoutPending: "Әлі жіберілмеген скрининг: {n}. Олар келесі кіруіңізге дейін осы құрылғыда қалады. Шығу керек пе?", syncWaiting: "Базаға жіберілуін күтуде: {n}. Осы құрылғыда сақталған.", syncOffline: "Базамен байланыс жоқ. Жұмысты жалғастыра беруге болады.", syncRefused: "База скринингті қабылдамады. Ол құрылғыда сақталған, баптауларда сақтық көшірме жасаңыз.", syncNow: "Жіберу" },
+};
 const uiTranslations: Record<Language, Record<string, string>> = {
   en: { routineDetail: "No signs detected. Repeat screening in 12 months, or earlier if symptoms appear.", greetMorning: "Good morning", greetAfternoon: "Good afternoon", greetEvening: "Good evening", greetNight: "Good night", connectedShort: "Connected", vsYesterday: "{value} vs yesterday", noData: "No data yet", todayWord: "Today", yesterdayWord: "Yesterday", exporting: "Preparing PDF…", pdfReady: "Report saved: {name}", pdfFailed: "Could not create the PDF. Check the connection and try again.", fileTooLarge: "The file is larger than 10 MB. Choose a smaller image.", fileNotImage: "This file is not an image. Use JPG or PNG.", fileUnreadable: "The image could not be opened. Save it as JPG or PNG and try again.", qualityCheck: "Check image quality", issue_lowResolution: "Low resolution — the model works best from 512 px.", issue_tooDark: "The image is very dark — the retina may not be visible.", issue_tooBright: "The image is overexposed.", timeout: "The AI service did not respond within 2 minutes.", networkError: "Could not reach the AI service.", serverError: "The AI service returned an error", invalidResponse: "The AI service returned an unexpected response.", checkEndpoint: "Check the API endpoint in Settings and try again.", coldStart: "Waking up the AI server — the first analysis can take up to a minute.", cancel: "Cancel", storageFull: "Browser storage is full — the image was not saved with this scan.", savedToHistory: "Saved to history", openHistory: "Open history", analysisTimeLabel: "Analysis time {value} s", deleteConfirm: "Delete {count} selected scan(s)? This cannot be undone.", deleteOne: "Delete scan", deleteOneConfirm: "Delete this scan? This cannot be undone.", deleted: "Scan deleted", deleteFailed: "Could not delete the scan", testConnection: "Test connection", testing: "Checking…", reachable: "AI server is reachable", unreachable: "AI server is not reachable", connectionHelp: "Checks that the inference server answers. The first request after idle can take up to a minute.", statusUnknown: "NOT CHECKED", statusOnline: "ONLINE", statusOffline: "OFFLINE", autoUpload: "Auto-analyze after capture", autoUploadHelp: "Start AI screening as soon as a good-quality image is chosen", lastChecked: "Last checked {time}", notChecked: "Not checked yet", showDemo: "Show demo records", showDemoHelp: "Sample patients on the dashboard and in history", dataSection: "DATA", clearHistory: "Clear my scan history", clearHistoryHelp: "Removes scans saved in this browser for your profile", clearHistoryConfirm: "Delete all saved scans in this browser? This cannot be undone.", historyCleared: "History cleared", clearBtn: "Clear", logout: "Log out", help: "Help", helpTitle: "How to run a screening", helpStep1: "Enter the patient’s name, age and ID. Notes go into the PDF report.", helpStep2: "Choose the eye (OD — right, OS — left) and upload a centered fundus image with the optic disc visible.", helpStep3: "Run the AI screening. The model checks for diabetic retinopathy, glaucoma and cataract.", helpStep4: "Save the PDF report, attach it to the patient record and refer high-risk patients to an ophthalmologist.", helpSignalsTitle: "What the model checks", helpSignals: "Diabetic retinopathy grades 0–4, glaucoma and cataract probability. A result is flagged as high risk when any condition is positive.", helpDisclaimerTitle: "Important", helpDisclaimer: "VEYA is a screening support tool, not a diagnosis. Every result must be confirmed by an ophthalmologist.", close: "Close", demoAuthNote: "Demo sign-in: profiles are stored in this browser only.", noScansYet: "No screenings yet. Start your first one.", notesLabel: "Notes", csvExported: "History exported", noDetailStored: "Detailed AI output is not stored for this record.", ageYears: "{value} y.o." },
   ru: { routineDetail: "Признаков не выявлено. Повторный скрининг через 12 месяцев или раньше при появлении симптомов.", greetMorning: "Доброе утро", greetAfternoon: "Добрый день", greetEvening: "Добрый вечер", greetNight: "Доброй ночи", connectedShort: "Подключено", vsYesterday: "{value} к вчера", noData: "Пока нет данных", todayWord: "Сегодня", yesterdayWord: "Вчера", exporting: "Готовим PDF…", pdfReady: "Отчёт сохранён: {name}", pdfFailed: "Не удалось создать PDF. Проверьте подключение и попробуйте снова.", fileTooLarge: "Файл больше 10 МБ. Выберите изображение поменьше.", fileNotImage: "Это не изображение. Используйте JPG или PNG.", fileUnreadable: "Не удалось открыть изображение. Сохраните его как JPG или PNG и повторите.", qualityCheck: "Проверьте качество", issue_lowResolution: "Низкое разрешение — модель лучше работает от 512 px.", issue_tooDark: "Снимок очень тёмный — сетчатка может быть не видна.", issue_tooBright: "Снимок пересвечен.", timeout: "AI-сервис не ответил за 2 минуты.", networkError: "Не удалось связаться с AI-сервисом.", serverError: "AI-сервис вернул ошибку", invalidResponse: "AI-сервис вернул неожиданный ответ.", checkEndpoint: "Проверьте API endpoint в Настройках и повторите.", coldStart: "Запускаем AI-сервер — первый анализ может занять до минуты.", cancel: "Отмена", storageFull: "Память браузера заполнена — снимок не сохранён в истории.", savedToHistory: "Сохранено в историю", openHistory: "Открыть историю", analysisTimeLabel: "Время анализа {value} с", deleteConfirm: "Удалить выбранные сканы ({count})? Это действие нельзя отменить.", deleteOne: "Удалить скан", deleteOneConfirm: "Удалить этот скан? Это действие нельзя отменить.", deleted: "Скан удалён", deleteFailed: "Не удалось удалить скан", testConnection: "Проверить связь", testing: "Проверяем…", reachable: "AI-сервер доступен", unreachable: "AI-сервер недоступен", connectionHelp: "Проверяет, что сервер анализа отвечает. Первый запрос после простоя может занять до минуты.", statusUnknown: "НЕ ПРОВЕРЕНО", statusOnline: "ОНЛАЙН", statusOffline: "ОФЛАЙН", autoUpload: "Автоанализ после снимка", autoUploadHelp: "Запускать AI-скрининг сразу после выбора качественного снимка", lastChecked: "Последняя проверка: {time}", notChecked: "Ещё не проверялась", showDemo: "Показывать демо-записи", showDemoHelp: "Примеры пациентов на главной и в истории", dataSection: "ДАННЫЕ", clearHistory: "Очистить историю сканов", clearHistoryHelp: "Удаляет сканы, сохранённые в этом браузере для вашего профиля", clearHistoryConfirm: "Удалить все сохранённые сканы в этом браузере? Действие нельзя отменить.", historyCleared: "История очищена", clearBtn: "Очистить", logout: "Выйти", help: "Помощь", helpTitle: "Как провести скрининг", helpStep1: "Введите имя, возраст и ID пациента. Заметки попадут в PDF-отчёт.", helpStep2: "Выберите глаз (OD — правый, OS — левый) и загрузите центрированный снимок глазного дна с видимым диском зрительного нерва.", helpStep3: "Запустите AI-скрининг. Модель проверяет признаки диабетической ретинопатии, глаукомы и катаракты.", helpStep4: "Сохраните PDF-отчёт, приложите его к карте пациента и направьте пациентов с высоким риском к офтальмологу.", helpSignalsTitle: "Что проверяет модель", helpSignals: "Стадии диабетической ретинопатии 0–4, вероятность глаукомы и катаракты. Результат отмечается как высокий риск, если любое состояние положительное.", helpDisclaimerTitle: "Важно", helpDisclaimer: "VEYA — инструмент поддержки скрининга, а не диагноз. Каждый результат должен подтвердить офтальмолог.", close: "Закрыть", demoAuthNote: "Демо-вход: профили хранятся только в этом браузере.", noScansYet: "Скринингов пока нет. Начните первый.", notesLabel: "Заметки", csvExported: "История выгружена", noDetailStored: "Подробный ответ AI для этой записи не сохранён.", ageYears: "{value} лет" },
@@ -162,6 +171,10 @@ type Patient = {
   recommendations?: Recommendations;
   latencyMs?: number;
   video?: { frames: number; agreement: Record<string, number> };
+  syncedAt?: string; // saved in the clinic database
+  syncError?: string;
+  doctor?: string;
+  partial?: boolean; // short copy from the server; the image and explanation load when it is opened
 };
 
 const HISTORY_STORAGE_KEY_BASE = "veya_scan_history";
@@ -186,13 +199,23 @@ function notifyHistory() { window.dispatchEvent(new Event("veya-history-updated"
 
 /** Writes the history, dropping stored images from the oldest scans if the browser quota is exceeded. */
 function writeScans(scans: Patient[]): boolean {
-  let next = scans.slice(0, 100);
+  const cloud = Boolean(activeProfile()?.cloud);
+  // With a clinic database the oldest copies may go, but a screening that has not been sent yet never does.
+  let room = 100 - (cloud ? scans.filter(isPending).length : 0);
+  let next = cloud ? scans.filter((scan) => isPending(scan) || room-- > 0) : scans.slice(0, 100);
   let imagesDropped = false;
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       localStorage.setItem(profileHistoryKey(), JSON.stringify(next));
       return !imagesDropped;
     } catch {
+      if (cloud && next.some((scan) => !isPending(scan))) { // free space first by dropping copies the server already has
+        const saved = next.filter((scan) => !isPending(scan));
+        const drop = new Set(saved.slice(-Math.ceil(saved.length / 2)));
+        next = next.filter((scan) => !drop.has(scan));
+        attempt--;
+        continue;
+      }
       const withImage = next.map((scan, index) => (scan.image ? index : -1)).filter((index) => index >= 0);
       if (!withImage.length) { next = next.slice(0, Math.max(1, Math.floor(next.length / 2))); continue; }
       const drop = new Set(withImage.slice(-Math.max(1, Math.ceil(withImage.length / 3))));
@@ -209,8 +232,29 @@ function saveScan(scan: Patient) {
   return ok;
 }
 
+/** Keeps a signed-in clinic account in the same place as device profiles, so the app also opens without internet. */
+function rememberCloudUser(user: CloudUser): Profile {
+  const profile: Profile = { id: user.id, name: user.name, email: user.email, hospital: user.hospital, password: "", cloud: true, role: user.role };
+  localStorage.setItem(AUTH_USERS_KEY, JSON.stringify([...readProfiles().filter((item) => item.id !== user.id), profile]));
+  localStorage.setItem(ACTIVE_PROFILE_KEY, user.id);
+  return profile;
+}
+
+function markScan(recordId: string, change: Partial<Patient>) {
+  writeScans(readSavedScans().map((scan) => (scan.recordId === recordId ? { ...scan, ...change } : scan)));
+}
+
+function uploadScan({ recordId, source: _source, syncedAt: _at, syncError: _error, doctor: _doctor, partial: _partial, ...scan }: Patient) {
+  return api("PUT", `/screenings/${recordId}`, scan);
+}
+
 async function deleteScan(scan: Patient): Promise<boolean> {
   if (scan.source !== "live") return false;
+  if (activeProfile()?.cloud && scan.syncedAt && scan.recordId) {
+    try { await api("DELETE", `/screenings/${scan.recordId}`); }
+    catch (error) { if (!(error instanceof ApiError && error.status === 404)) return false; }
+    window.dispatchEvent(new CustomEvent("veya-deleted", { detail: scan.recordId }));
+  }
   const key = scanKey(scan);
   writeScans(readSavedScans().filter((item) => scanKey(item) !== key));
   notifyHistory();
@@ -291,6 +335,7 @@ const navItems: { key: TabKey; icon: typeof Menu; label: string }[] = [
   { key: "dashboard", icon: House, label: "main" },
   { key: "analysis", icon: ScanEye, label: "analysis" },
   { key: "history", icon: History, label: "history" },
+  { key: "admin", icon: SlidersHorizontal, label: "admin" },
   { key: "settings", icon: Settings2, label: "settings" },
   { key: "profile", icon: UserRound, label: "profile" },
 ];
@@ -852,7 +897,7 @@ function SettingsScreen({ onTab, onHelp, showDemo, onShowDemo, onLogout }: { onT
     if (!file) return;
     try {
       const before = readSavedScans();
-      const { scans, added } = mergeScans(before, parseBackup<Patient>(await file.text()), scanKey);
+      const { scans, added } = mergeScans(before, parseBackup<Patient>(await file.text()).map((scan) => ({ ...scan, syncedAt: undefined, syncError: undefined })), scanKey);
       const complete = writeScans(scans);
       notifyHistory();
       toast.success(t("restored").replace("{n}", String(Math.min(added, Math.max(0, readSavedScans().length - before.length)))));
@@ -886,14 +931,14 @@ function SettingsScreen({ onTab, onHelp, showDemo, onShowDemo, onLogout }: { onT
       <section className="group">
         <div className="group__head"><h2>{t("secData")}</h2></div>
         <div className="group__body">
-          <SettingRow icon={<UsersRound size={18} />} tone="violet" title={t("showDemo")} detail={t("showDemoHelp")}><Switch checked={showDemo} onChange={() => onShowDemo(!showDemo)} label={t("showDemo")} /></SettingRow>
+          {!profile?.cloud && <SettingRow icon={<UsersRound size={18} />} tone="violet" title={t("showDemo")} detail={t("showDemoHelp")}><Switch checked={showDemo} onChange={() => onShowDemo(!showDemo)} label={t("showDemo")} /></SettingRow>}
           <SettingRow icon={<Download size={18} />} title={t("backup")} detail={t("backupHelp")}><button className="btn btn--secondary btn--sm" onClick={saveBackup}>{t("backupSave")}</button></SettingRow>
           <SettingRow icon={<Upload size={18} />} title={t("restore")} detail={t("restoreHelp")}><button className="btn btn--secondary btn--sm" onClick={() => backupInput.current?.click()}>{t("restoreBtn")}</button><input ref={backupInput} type="file" accept="application/json,.json" hidden onChange={(event) => void restoreBackup(event)} /></SettingRow>
-          <SettingRow icon={<Trash2 size={18} />} tone="red" title={t("clearHistory")} detail={t("clearHistoryHelp")}><button className="btn btn--danger btn--sm" onClick={clearHistory}>{t("clearBtn")}</button></SettingRow>
+          {!profile?.cloud && <SettingRow icon={<Trash2 size={18} />} tone="red" title={t("clearHistory")} detail={t("clearHistoryHelp")}><button className="btn btn--danger btn--sm" onClick={clearHistory}>{t("clearBtn")}</button></SettingRow>}
         </div>
       </section>
 
-      <footer className="page-foot"><span><ShieldCheck size={16} />{t("historyStored")}</span><button className="btn btn--ghost btn--sm" onClick={onLogout}><LogOut size={16} />{t("logout")}</button></footer>
+      <footer className="page-foot"><span><ShieldCheck size={16} />{t(profile?.cloud ? "historyCloud" : "historyStored")}</span><button className="btn btn--ghost btn--sm" onClick={onLogout}><LogOut size={16} />{t("logout")}</button></footer>
     </div>
   );
 }
@@ -953,7 +998,7 @@ function PatientDrawer({ patient, onClose }: { patient: Patient; onClose: () => 
     <Sheet label={t("screeningDetail")} onClose={onClose} className="sheet--patient">
       <div className="sheet-patient">
         <FundusThumb variant={patient.thumb} image={patient.image} />
-        <div><h2>{patient.name}{patient.source === "demo" && <span className="tag tag--demo">{t("demo")}</span>}</h2><p className="sheet-patient__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span>{patient.age && <span>{t("ageYears").replace("{value}", patient.age)}</span>}</p></div>
+        <div><h2>{patient.name}{patient.source === "demo" && <span className="tag tag--demo">{t("demo")}</span>}</h2><p className="sheet-patient__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span>{patient.age && <span>{t("ageYears").replace("{value}", patient.age)}</span>}{patient.doctor && <span>{patient.doctor}</span>}</p></div>
       </div>
       {patient.image && <img className="sheet-image" src={patient.image} alt={t("uploadedPreview")} />}
       <div className={`verdict verdict--compact verdict--${high ? "risk" : "ok"}`}>
@@ -995,26 +1040,60 @@ function HelpSheet({ onClose, onStart }: { onClose: () => void; onStart: () => v
 }
 
 function ProfileScreen({ onLogout }: { onLogout: () => void }) {
-  const { language } = useI18n(); const current = activeProfile();
+  const { language, t } = useI18n(); const current = activeProfile();
   const ru = language === "ru"; const kk = language === "kk";
   const text = { title: ru ? "Профиль" : kk ? "Профиль" : "Profile", name: ru ? "Имя врача" : kk ? "Дәрігер аты" : "Doctor name", hospital: ru ? "Больница или клиника" : kk ? "Аурухана немесе клиника" : "Hospital or clinic", email: "Email", save: ru ? "Сохранить изменения" : kk ? "Өзгерістерді сақтау" : "Save changes", logout: ru ? "Выйти из аккаунта" : kk ? "Аккаунттан шығу" : "Log out", saved: ru ? "Профиль сохранён" : kk ? "Профиль сақталды" : "Profile saved", hint: ru ? "Имя врача и клиника печатаются в PDF-отчётах." : kk ? "Дәрігер аты мен клиника PDF есептерде басылады." : "Your name and clinic are printed on PDF reports." };
   const [name, setName] = useState(current?.name || ""); const [hospital, setHospital] = useState(current?.hospital || "");
-  const save = (event: React.FormEvent) => { event.preventDefault(); if (!current) return; const next = readProfiles().map((profile) => profile.id === current.id ? { ...profile, name: name.trim() || profile.name, hospital: hospital.trim() || profile.hospital } : profile); localStorage.setItem(AUTH_USERS_KEY, JSON.stringify(next)); notifyHistory(); toast.success(text.saved); };
+  const save = async (event: React.FormEvent) => { event.preventDefault(); if (!current) return;
+    if (current.cloud) {
+      try { rememberCloudUser((await api<{ user: CloudUser }>("PATCH", "/auth/me", { name: name.trim() || current.name })).user); notifyHistory(); toast.success(text.saved); }
+      catch { toast.error(t("cloudUnreachable")); }
+      return;
+    }
+    const next = readProfiles().map((profile) => profile.id === current.id ? { ...profile, name: name.trim() || profile.name, hospital: hospital.trim() || profile.hospital } : profile); localStorage.setItem(AUTH_USERS_KEY, JSON.stringify(next)); notifyHistory(); toast.success(text.saved); };
   return (
     <div className="page page--narrow">
       <header className="page-head"><h1>{text.title}</h1></header>
       <section className="panel profile">
         <div className="profile__id"><span className="avatar avatar--lg">{profileInitials(name || "Dr")}</span><div><strong>{name || "—"}</strong><span>{hospital}</span><span>{current?.email}</span></div></div>
-        <form className="form" onSubmit={save}>
+        <form className="form" onSubmit={(event) => void save(event)}>
           <label className="field"><span className="field__label">{text.name}</span><input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" /></label>
-          <label className="field"><span className="field__label">{text.hospital}</span><input value={hospital} onChange={(event) => setHospital(event.target.value)} autoComplete="organization" /></label>
+          <label className="field"><span className="field__label">{text.hospital}</span><input value={hospital} onChange={(event) => setHospital(event.target.value)} autoComplete="organization" disabled={current?.cloud} /></label>
           <label className="field"><span className="field__label">{text.email}</span><input value={current?.email || ""} disabled /></label>
           <p className="field__help">{text.hint}</p>
           <div className="form__actions"><button className="btn btn--primary" type="submit">{text.save}</button><button className="btn btn--ghost" type="button" onClick={onLogout}><LogOut size={17} />{text.logout}</button></div>
         </form>
       </section>
+      {current?.cloud && <section className="group"><div className="group__head"><h2>{t("passwordTitle")}</h2></div><div className="panel"><PasswordForm onDone={() => toast.success(t("passwordChanged"))} /></div></section>}
     </div>
   );
+}
+
+function PasswordForm({ onDone }: { onDone: (user: CloudUser) => void }) {
+  const { t } = useI18n();
+  const [current, setCurrent] = useState(""); const [next, setNext] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (next.length < 10) { setError(t("passwordShort")); return; }
+    setBusy(true); setError("");
+    try { const { user } = await api<{ user: CloudUser }>("POST", "/auth/password", { current, next }); setCurrent(""); setNext(""); onDone(user); }
+    catch (problem) { setError(cloudError(problem, t)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="form" onSubmit={(event) => void submit(event)}>
+      <label className="field"><span className="field__label">{t("passwordCurrent")}</span><input type="password" required value={current} onChange={(event) => setCurrent(event.target.value)} autoComplete="current-password" /></label>
+      <label className="field"><span className="field__label">{t("passwordNew")}</span><input type="password" required value={next} onChange={(event) => setNext(event.target.value)} autoComplete="new-password" /><span className="field__help">{t("passwordShort")}</span></label>
+      {error && <p className="note note--error" role="alert"><AlertCircle size={18} />{error}</p>}
+      <button className="btn btn--primary btn--block" type="submit" disabled={busy}>{t("passwordSave")}</button>
+    </form>
+  );
+}
+
+function cloudError(error: unknown, t: (key: string) => string) {
+  if (!(error instanceof ApiError)) return t("cloudUnreachable");
+  const known: Record<string, string> = { wrong_credentials: "wrongCredentials", wrong_password: "wrongPassword", same_password: "samePassword", wrong_code: "wrongCode", signup_closed: "signupClosed", too_many_attempts: "tooManyAttempts", already_exists: "emailTaken", invalid_input: "checkFields" };
+  return t(known[error.code] ?? "cloudUnreachable");
 }
 
 async function hashPassword(password: string) {
@@ -1026,16 +1105,25 @@ async function hashPassword(password: string) {
   }
 }
 
-function AuthScreen({ onAuthenticated }: { onAuthenticated: (profile: Profile) => void }) {
+function AuthScreen({ cloud, temporary, onAuthenticated, onCloudUser }: { cloud: CloudState | "checking"; temporary: boolean; onAuthenticated: (profile: Profile) => void; onCloudUser: (user: CloudUser) => void }) {
   const { language, t } = useI18n();
   const ru = language === "ru"; const kk = language === "kk";
   const text = { title: ru ? "Вход в VEYA" : kk ? "VEYA жүйесіне кіру" : "Sign in to VEYA", subtitle: ru ? "Ваши скрининги будут сохранены в личном профиле." : kk ? "Скринингтеріңіз жеке профиліңізде сақталады." : "Your screenings are saved in your private profile.", login: ru ? "У меня уже есть профиль" : kk ? "Менде профиль бар" : "I already have a profile", register: ru ? "Создать профиль" : kk ? "Профиль жасау" : "Create profile", registerTitle: ru ? "Новый профиль врача" : kk ? "Жаңа дәрігер профилі" : "New clinician profile", name: ru ? "Имя врача" : kk ? "Дәрігер аты" : "Doctor name", hospital: ru ? "Клиника или больница" : kk ? "Клиника немесе аурухана" : "Clinic or hospital", email: "Email", password: ru ? "Пароль" : kk ? "Құпиясөз" : "Password", submit: ru ? "Войти" : kk ? "Кіру" : "Sign in", create: ru ? "Создать профиль" : kk ? "Профиль жасау" : "Create profile", short: ru ? "Пароль должен быть не короче 6 символов." : kk ? "Құпиясөз кемінде 6 таңбадан тұруы керек." : "Password must be at least 6 characters.", noAccount: ru ? "Нет профиля?" : kk ? "Профиль жоқ па?" : "No profile yet?" };
-  const [registerMode, setRegisterMode] = useState(false); const [form, setForm] = useState({ name: "", hospital: "", email: "", password: "" }); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const [registerMode, setRegisterMode] = useState(false); const [onDevice, setOnDevice] = useState(false); const [form, setForm] = useState({ name: "", hospital: "", email: "", password: "", code: "" });
+  const online = cloud !== "off" && !onDevice; const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     const users = readProfiles();
     const email = form.email.trim().toLowerCase();
-    if (!email || !form.password || (registerMode && (!form.name.trim() || !form.hospital.trim()))) { setError(ru ? "Заполните все обязательные поля." : kk ? "Барлық міндетті өрістерді толтырыңыз." : "Fill in all required fields."); return; }
+    if (!email || !form.password || (registerMode && (!form.name.trim() || !form.hospital.trim() || (online && !form.code.trim())))) { setError(ru ? "Заполните все обязательные поля." : kk ? "Барлық міндетті өрістерді толтырыңыз." : "Fill in all required fields."); return; }
+    if (online) {
+      if (registerMode && form.password.length < 10) { setError(t("passwordShort")); return; }
+      setBusy(true); setError("");
+      try { onCloudUser((await api<{ user: CloudUser }>("POST", registerMode ? "/auth/clinic" : "/auth/login", registerMode ? { ...form, email } : { email, password: form.password })).user); }
+      catch (problem) { setError(cloudError(problem, t)); }
+      finally { setBusy(false); }
+      return;
+    }
     setBusy(true);
     const hashed = await hashPassword(form.password);
     setBusy(false);
@@ -1065,17 +1153,19 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (profile: Profile) =
         <div className="auth__top"><div className="auth__logo auth__logo--mobile"><LogoMark /><span><Wordmark /></span></div><LanguageSwitcher /></div>
         <div className="auth__card">
           <FundusArt className="auth__mini" />
-          <h1>{registerMode ? text.registerTitle : text.title}</h1>
-          <p className="lead">{text.subtitle}</p>
+          {temporary ? <><h1>{t("firstPassword")}</h1><p className="lead">{t("firstPasswordHelp")}</p><PasswordForm onDone={onCloudUser} /></> : <>
+          <h1>{registerMode ? (online ? t("newClinic") : text.registerTitle) : text.title}</h1>
+          <p className="lead">{t(online ? (registerMode ? "newClinicHelp" : "cloudSubtitle") : "deviceSubtitle")}</p>
           <form className="form" onSubmit={(event) => void submit(event)}>
-            {registerMode && <><label className="field"><span className="field__label">{text.name}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} autoComplete="name" /></label><label className="field"><span className="field__label">{text.hospital}</span><input value={form.hospital} onChange={(event) => setForm({ ...form, hospital: event.target.value })} autoComplete="organization" /></label></>}
+            {registerMode && <>{online && <label className="field"><span className="field__label">{t("accessCode")}</span><input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} autoComplete="off" /></label>}<label className="field"><span className="field__label">{text.name}</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} autoComplete="name" /></label><label className="field"><span className="field__label">{text.hospital}</span><input value={form.hospital} onChange={(event) => setForm({ ...form, hospital: event.target.value })} autoComplete="organization" /></label></>}
             <label className="field"><span className="field__label">{text.email}</span><input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} autoComplete="email" /></label>
             <label className="field"><span className="field__label">{text.password}</span><input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} autoComplete={registerMode ? "new-password" : "current-password"} /></label>
             {error && <p className="note note--error" role="alert"><AlertCircle size={18} />{error}</p>}
-            <button className="btn btn--primary btn--block" type="submit" disabled={busy}>{registerMode ? text.create : text.submit}</button>
+            <button className="btn btn--primary btn--block" type="submit" disabled={busy || cloud === "checking"}>{registerMode ? text.create : text.submit}</button>
           </form>
-          <p className="auth__switch">{!registerMode && <span>{text.noAccount}</span>}<button className="link-btn" onClick={() => { setRegisterMode(!registerMode); setError(""); }}>{registerMode ? text.login : text.register}</button></p>
-          <p className="fine-print"><ShieldCheck size={15} />{t("demoAuthNote")}</p>
+          <p className="auth__switch">{!registerMode && !online && <span>{text.noAccount}</span>}<button className="link-btn" onClick={() => { setRegisterMode(!registerMode); setError(""); }}>{registerMode ? text.login : online ? t("newClinic") : text.register}</button>{(cloud === "ready" || cloud === "unreachable") && <button className="link-btn" onClick={() => { setOnDevice(!onDevice); setRegisterMode(false); setError(""); }}>{t(onDevice ? "useCloud" : "useDevice")}</button>}</p>
+          <p className="fine-print"><ShieldCheck size={15} />{t(online ? "cloudAuthNote" : "demoAuthNote")}</p>
+          </>}
         </div>
       </main>
     </div>
@@ -1090,24 +1180,87 @@ export default function Home() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [showDemo, setShowDemo] = useState(() => readFlag(SHOW_DEMO_KEY, true));
   const [savedScans, setSavedScans] = useState<Patient[]>(() => readSavedScans());
+  const [remoteScans, setRemoteScans] = useState<Patient[] | null>(null);
+  const [cloud, setCloud] = useState<CloudState | "checking">("checking");
+  const [temporary, setTemporary] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const syncLock = useRef(false);
   const [, setProfileVersion] = useState(0);
   const [demo] = useState(demoPatients);
-  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : reliabilityTranslations[language][key] || videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
+  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : cloudTranslations[language][key] || reliabilityTranslations[language][key] || videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
 
   useEffect(() => { const refresh = () => { setSavedScans(readSavedScans()); setProfileVersion((v) => v + 1); }; refresh(); window.addEventListener("veya-history-updated", refresh); window.addEventListener("storage", refresh); return () => { window.removeEventListener("veya-history-updated", refresh); window.removeEventListener("storage", refresh); }; }, [profile?.id]);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => { window.scrollTo({ top: 0 }); }, [activeTab]);
 
-  const history = useMemo(() => [...savedScans, ...(showDemo ? demo : [])].sort((a, b) => (Date.parse(b.scannedAt || "") || 0) - (Date.parse(a.scannedAt || "") || 0)), [savedScans, showDemo, demo]);
+  useEffect(() => { let alive = true; void cloudState().then((state) => { if (alive) setCloud(state); }); return () => { alive = false; }; }, [profile?.id]);
+
+  const sync = useCallback(async () => {
+    const owner = activeProfile();
+    if (!owner?.cloud || syncLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    // Another account may have signed in while a request was on its way: its history must stay untouched.
+    const same = () => activeProfile()?.id === owner.id;
+    try {
+      const { user } = await api<{ user: CloudUser }>("GET", "/auth/me");
+      if (!same()) return;
+      if (user.id !== owner.id) throw new ApiError(401, "not_signed_in");
+      rememberCloudUser(user);
+      try {
+        await sendPending(readSavedScans(), (scan) => { if (!same()) throw new Error("account changed"); return uploadScan(scan); }, (recordId, change) => { if (same()) markScan(recordId, change); });
+      } finally { if (same()) notifyHistory(); }
+      const { screenings } = await api<{ screenings: Patient[] }>("GET", "/screenings");
+      if (same()) { setRemoteScans(screenings.map((scan) => ({ ...scan, source: "live", syncedAt: scan.scannedAt, partial: true }))); setCloud("ready"); }
+    } catch (error) {
+      if (!same()) return;
+      if (error instanceof ApiError && (error.status === 401 || error.code === "password_change_required")) { writeSetting(ACTIVE_PROFILE_KEY, null); setProfile(null); setRemoteScans(null); toast.warning(t("signInAgain")); }
+      else setCloud("unreachable");
+    } finally { syncLock.current = false; setSyncing(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const waiting = profile?.cloud ? savedScans.filter((scan) => isPending(scan)).length : 0;
+  const refused = savedScans.some((scan) => isPending(scan) && scan.syncError);
+  useEffect(() => { if (profile?.cloud) void sync(); }, [profile?.id, profile?.cloud, sync, waiting]);
+  useEffect(() => {
+    if (!profile?.cloud) return;
+    const again = () => void sync();
+    const removed = (event: Event) => setRemoteScans((scans) => scans && scans.filter((scan) => scan.recordId !== (event as CustomEvent<string>).detail));
+    const timer = window.setInterval(again, 60_000);
+    window.addEventListener("online", again);
+    window.addEventListener("veya-deleted", removed);
+    return () => { window.clearInterval(timer); window.removeEventListener("online", again); window.removeEventListener("veya-deleted", removed); };
+  }, [profile?.id, profile?.cloud, sync]);
+
+  const openScan = async (scan: Patient) => {
+    if (!scan.partial) { setDrawerPatient(scan); return; }
+    try { const { screening } = await api<{ screening: Patient }>("GET", `/screenings/${scan.recordId}`); setDrawerPatient({ ...screening, source: "live", syncedAt: scan.syncedAt }); }
+    catch { toast.error(t("cloudUnreachable")); }
+  };
+  const signedIn = (user: CloudUser) => {
+    if (user.mustChangePassword) { setTemporary(true); return; }
+    setTemporary(false);
+    setProfile(rememberCloudUser(user));
+  };
+
+  const history = useMemo(() => [...joinScans(savedScans, profile?.cloud ? remoteScans : null), ...(showDemo && !profile?.cloud ? demo : [])].sort((a, b) => (Date.parse(b.scannedAt || "") || 0) - (Date.parse(a.scannedAt || "") || 0)), [savedScans, remoteScans, profile?.cloud, showDemo, demo]);
   const changeLanguage = (next: Language) => { setLanguage(next); writeSetting("veya_language", next); };
   const changeShowDemo = (value: boolean) => { setShowDemo(value); writeSetting(SHOW_DEMO_KEY, value ? "1" : "0"); };
-  const logout = () => { writeSetting(ACTIVE_PROFILE_KEY, null); setProfile(null); setActiveTab("dashboard"); };
+  const logout = () => {
+    if (activeProfile()?.cloud) {
+      if (waiting && !window.confirm(t("logoutPending").replace("{n}", String(waiting)))) return;
+      writeScans(readSavedScans().filter((scan) => isPending(scan))); // the computer may be shared: leave only what is not saved yet
+      void api("POST", "/auth/logout").catch(() => undefined);
+      setRemoteScans(null);
+    }
+    writeSetting(ACTIVE_PROFILE_KEY, null); setProfile(null); setActiveTab("dashboard"); };
   const closeDrawer = useCallback(() => setDrawerPatient(null), []);
   const closeHelp = useCallback(() => setHelpOpen(false), []);
   const current = activeProfile() || profile;
   const initials = profileInitials(current?.name || "Dr");
 
-  if (!profile) return <LanguageContext.Provider value={{ language, setLanguage: changeLanguage, t }}><AuthScreen onAuthenticated={setProfile} /></LanguageContext.Provider>;
+  if (!profile) return <LanguageContext.Provider value={{ language, setLanguage: changeLanguage, t }}><AuthScreen cloud={cloud} temporary={temporary} onAuthenticated={setProfile} onCloudUser={signedIn} /></LanguageContext.Provider>;
+  const items = navItems.filter((item) => item.key !== "admin" || (current?.cloud && current.role === "admin"));
   const navButton = (item: (typeof navItems)[number]) => { const Icon = item.icon; const active = activeTab === item.key; return <button key={item.key} data-nav={item.key} className={active ? "is-active" : ""} aria-current={active ? "page" : undefined} onClick={() => setActiveTab(item.key)}><Icon size={21} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" /><span>{t(item.label)}</span></button>; };
   return (
     <LanguageContext.Provider value={{ language, setLanguage: changeLanguage, t }}>
@@ -1115,7 +1268,7 @@ export default function Home() {
         <a className="skip" href="#main">{t("skip")}</a>
         <aside className="sidebar">
           <div className="brand"><LogoMark /><div><strong><Wordmark /></strong><span>{t("ophthalmic")}</span></div></div>
-          <nav className="sidebar__nav" aria-label={t("mainNav")}>{navItems.filter((item) => item.key !== "profile").map(navButton)}</nav>
+          <nav className="sidebar__nav" aria-label={t("mainNav")}>{items.filter((item) => item.key !== "profile").map(navButton)}</nav>
           <div className="sidebar__foot">
             <LanguageSwitcher />
             <button className={`user-chip${activeTab === "profile" ? " is-active" : ""}`} data-nav="profile" onClick={() => setActiveTab("profile")}><span className="avatar">{initials}</span><span className="user-chip__text"><strong>{current?.name}</strong><span>{current?.hospital}</span></span></button>
@@ -1126,13 +1279,15 @@ export default function Home() {
           <div className="appbar__end"><LanguageSwitcher /><button className="avatar" onClick={() => setActiveTab("profile")} aria-label={t("profile")}>{initials}</button></div>
         </header>
         <main className="main" id="main" tabIndex={-1}>
-          {activeTab === "dashboard" && <Dashboard history={history} onStart={() => setActiveTab("analysis")} onTab={setActiveTab} onSelect={setDrawerPatient} onHelp={() => setHelpOpen(true)} />}
+          {profile.cloud && (waiting > 0 || cloud === "unreachable") && <p className="sync" role="status">{syncing ? <Loader2 size={17} className="spin" /> : <TriangleAlert size={17} />}<span>{refused ? t("syncRefused") : waiting ? t("syncWaiting").replace("{n}", String(waiting)) : t("syncOffline")}</span><button className="link-btn" onClick={() => void sync()} disabled={syncing}>{t("syncNow")}</button></p>}
+          {activeTab === "dashboard" && <Dashboard history={history} onStart={() => setActiveTab("analysis")} onTab={setActiveTab} onSelect={(patient) => void openScan(patient)} onHelp={() => setHelpOpen(true)} />}
           {activeTab === "analysis" && <Analysis onBack={() => setActiveTab("dashboard")} onOpenHistory={() => setActiveTab("history")} />}
-          {activeTab === "history" && <HistoryScreen history={history} onSelect={setDrawerPatient} />}
+          {activeTab === "history" && <HistoryScreen history={history} onSelect={(patient) => void openScan(patient)} />}
+          {activeTab === "admin" && current?.role === "admin" && <AdminScreen language={language} userId={current.id} />}
           {activeTab === "settings" && <SettingsScreen onTab={setActiveTab} onHelp={() => setHelpOpen(true)} showDemo={showDemo} onShowDemo={changeShowDemo} onLogout={logout} />}
           {activeTab === "profile" && <ProfileScreen key={profile.id} onLogout={logout} />}
         </main>
-        <nav className="tabbar" aria-label={t("mainNav")}>{navItems.map(navButton)}</nav>
+        <nav className="tabbar" aria-label={t("mainNav")}>{/* five buttons fit; an administrator opens the profile from the avatar above */}{items.filter((item) => items.length <= 5 || item.key !== "profile").map(navButton)}</nav>
         {drawerPatient && <PatientDrawer patient={drawerPatient} onClose={closeDrawer} />}
         {helpOpen && <HelpSheet onClose={closeHelp} onStart={() => setActiveTab("analysis")} />}
       </div>
