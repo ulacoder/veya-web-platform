@@ -147,6 +147,46 @@ describe.skipIf(!url)("backend", () => {
     const b = browser();
     for (let i = 0; i < 8; i++) expect((await b.call("POST", "/auth/login", { email: "admin@g.kz", password: "guess" })).status).toBe(401);
     expect((await b.call("POST", "/auth/login", { email: "admin@g.kz", password: "long-password-1" })).status).toBe(429);
+    // the doctor at another address is not locked out by a stranger's guesses
+    await pool.query("UPDATE veya.login_failures SET ip = '203.0.113.9' WHERE email = 'admin@g.kz'");
+    expect((await b.call("POST", "/auth/login", { email: "admin@g.kz", password: "long-password-1" })).status).toBe(200);
+  });
+
+  it("counts guesses that arrive at the same moment", async () => {
+    await newClinic("admin@p.kz");
+    const answers = await Promise.all(Array.from({ length: 30 }, () => browser().call("POST", "/auth/login", { email: "admin@p.kz", password: "guess" })));
+    expect(answers.filter((a) => a.status === 401).length).toBeLessThanOrEqual(8);
+    await pool.query("DELETE FROM veya.login_failures");
+  });
+
+  it("restores a deleted screening only when asked to, and only the owner's", async () => {
+    const admin = await newClinic("admin@r.kz");
+    const doctor = await newDoctor(admin, "doctor@r.kz");
+    const path = "/screenings/local-restore1";
+    await doctor.call("PUT", path, screening());
+    await doctor.call("DELETE", path);
+    expect((await admin.call("PUT", `${path}?restore=1`, screening())).status).toBe(409);
+    await doctor.call("PUT", path, screening());
+    expect((await doctor.call("GET", "/screenings")).body.screenings).toHaveLength(0);
+    expect((await doctor.call("PUT", `${path}?restore=1`, screening())).status).toBe(200);
+    expect((await doctor.call("GET", "/screenings")).body.screenings).toHaveLength(1);
+  });
+
+  it("returns a history longer than one page completely, without copies", async () => {
+    const admin = await newClinic("admin@l.kz");
+    await admin.call("PUT", "/screenings/local-first001", screening());
+    await pool.query(`INSERT INTO veya.screenings (clinic_id, record_id, patient_id, user_id, eye, risk, dr, glaucoma, cataract, scanned_at, summary, details)
+      SELECT clinic_id, 'local-copy' || n, patient_id, user_id, eye, risk, dr, glaucoma, cataract, scanned_at - (n / 3) * interval '1 second', summary, details
+      FROM veya.screenings, generate_series(1, 1200) n WHERE record_id = 'local-first001'`);
+    const ids: string[] = [];
+    for (let next: string | null = ""; next !== null;) {
+      const { body } = await admin.call("GET", `/screenings${next ? `?before=${encodeURIComponent(next)}` : ""}`);
+      ids.push(...body.screenings.map((s: Json) => s.recordId));
+      next = body.next;
+    }
+    expect(ids).toHaveLength(1201);
+    expect(new Set(ids).size).toBe(1201);
+    expect((await admin.call("GET", "/screenings?before=bad")).status).toBe(400);
   });
 
   it("nobody can rewrite the audit log", async () => {

@@ -17,6 +17,13 @@ describe("sending screenings to the database", () => {
     await expect(sendPending(scans, async () => { throw new TypeError("offline"); }, () => { throw new Error("must not mark"); })).rejects.toThrow("offline");
     expect(scans.every(isPending)).toBe(true);
   });
+  it("a record the server cannot store does not hold up the next patients", async () => {
+    const sent: string[] = [];
+    const marks: string[] = [];
+    await expect(sendPending([scan("broken"), scan("next")], async (s) => { if (s.recordId === "broken") throw new ApiError(500, "server_error"); sent.push(s.recordId); }, (id) => { marks.push(id); })).rejects.toThrow("server_error");
+    expect(sent).toEqual(["next"]);
+    expect(marks).toEqual(["next"]);
+  });
   it("one refused record does not block the others", async () => {
     const marks: Record<string, unknown> = {};
     await sendPending([scan("bad"), scan("good")], async (s) => { if (s.recordId === "bad") throw new ApiError(400, "invalid_input"); }, (id, change) => { marks[id] = change; });

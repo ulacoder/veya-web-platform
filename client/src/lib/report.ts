@@ -2,7 +2,7 @@
 // pdfmake (+ Roboto, which covers Latin, Russian and Kazakh Cyrillic) is loaded lazily on first export
 // so it does not weigh down the initial page load.
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
-import { DISEASE_ORDER, interpret, type Explanation, type InferenceResult, type Recommendations } from "./clinical";
+import { adviceLine, DISEASE_ORDER, interpret, type Explanation, type InferenceResult, type Recommendations } from "./clinical";
 
 export type ReportLanguage = "en" | "ru" | "kk";
 
@@ -24,6 +24,7 @@ export type ReportScan = {
   latencyMs?: number;
   source?: "live" | "demo";
   recordId?: string;
+  otherEye?: { eye: "OD" | "OS"; title: string; timeframe?: string };
 };
 
 export type ReportClinician = { name?: string; hospital?: string; email?: string };
@@ -32,10 +33,10 @@ const L: Record<ReportLanguage, Record<string, string>> = {
   en: {
     title: "AI retinal screening report", reportNo: "Report No.", generated: "Generated", clinic: "Clinic", clinician: "Clinician",
     patient: "PATIENT", name: "Name", pid: "Patient ID / IIN", age: "Age", eye: "Eye", od: "OD · right", os: "OS · left", scanDate: "Screening date",
-    image: "FUNDUS IMAGE", triage: "TRIAGE", high: "HIGH RISK — REFERRAL RECOMMENDED", check: "INCONCLUSIVE — OPHTHALMOLOGIST CHECK NEEDED", normal: "NO SIGNS DETECTED",
-    findings: "AI FINDINGS", condition: "Condition", probability: "Probability", result: "Result", positive: "Positive", negative: "Negative", uncertain: "Check needed",
+    image: "FUNDUS IMAGE", triage: "TRIAGE", high: "SIGNS FOUND — REFERRAL RECOMMENDED", check: "INCONCLUSIVE — OPHTHALMOLOGIST CHECK NEEDED", normal: "NO SIGNS DETECTED",
+    findings: "AI FINDINGS", condition: "Condition", probability: "AI score /100", result: "Result", positive: "Signs found", negative: "No signs", uncertain: "Check needed",
     grades: "Diabetic retinopathy grade distribution", grade: "Grade", gradeNames: "No DR|Mild|Moderate|Severe|Proliferative",
-    recommendation: "RECOMMENDATION", notes: "CLINICAL NOTES", none: "—", latency: "Analysis time", confidence: "AI confidence",
+    recommendation: "RECOMMENDATION", notes: "CLINICAL NOTES", none: "—", latency: "Analysis time", other: "Other eye", otherNone: "not checked", unreadable: "PHOTO CANNOT BE ANALYSED — RETAKE", weakPhoto: "The photo may be blurred or dark: the result is less reliable.",
     noDetail: "Detailed model output is not available for this record. Summary values are shown.", demo: "Demo record",
     disclaimer: "This report was produced by the VEYA AI screening system and is intended to support, not replace, clinical judgement. It is not a diagnosis. All findings must be confirmed by a qualified ophthalmologist.",
     reasoning: "AI REASONING", heatmap: "AI attention map (Grad-CAM)", when: "When", actions: "What to do", exams: "Examinations",
@@ -44,10 +45,10 @@ const L: Record<ReportLanguage, Record<string, string>> = {
   ru: {
     title: "Отчёт AI-скрининга сетчатки", reportNo: "Отчёт №", generated: "Сформирован", clinic: "Клиника", clinician: "Врач",
     patient: "ПАЦИЕНТ", name: "ФИО", pid: "ID пациента / ИИН", age: "Возраст", eye: "Глаз", od: "OD · правый", os: "OS · левый", scanDate: "Дата скрининга",
-    image: "СНИМОК ГЛАЗНОГО ДНА", triage: "ТРИАЖ", high: "ВЫСОКИЙ РИСК — РЕКОМЕНДОВАНО НАПРАВЛЕНИЕ", check: "СОМНИТЕЛЬНЫЙ РЕЗУЛЬТАТ — НУЖНА ПРОВЕРКА ОФТАЛЬМОЛОГА", normal: "ПРИЗНАКОВ НЕ ВЫЯВЛЕНО",
-    findings: "РЕЗУЛЬТАТЫ AI-АНАЛИЗА", condition: "Состояние", probability: "Вероятность", result: "Результат", uncertain: "Нужна проверка", positive: "Положительно", negative: "Отрицательно",
+    image: "СНИМОК ГЛАЗНОГО ДНА", triage: "ТРИАЖ", high: "ЕСТЬ ПРИЗНАКИ — РЕКОМЕНДОВАНО НАПРАВЛЕНИЕ", check: "СОМНИТЕЛЬНЫЙ РЕЗУЛЬТАТ — НУЖНА ПРОВЕРКА ОФТАЛЬМОЛОГА", normal: "ПРИЗНАКОВ НЕ ВЫЯВЛЕНО",
+    findings: "РЕЗУЛЬТАТЫ AI-АНАЛИЗА", condition: "Состояние", probability: "Оценка ИИ /100", result: "Результат", uncertain: "Нужна проверка", positive: "Есть признаки", negative: "Нет признаков",
     grades: "Распределение по стадиям диабетической ретинопатии", grade: "Стадия", gradeNames: "Нет ДР|Лёгкая|Умеренная|Тяжёлая|Пролиферативная",
-    recommendation: "РЕКОМЕНДАЦИЯ", notes: "КЛИНИЧЕСКИЕ ЗАМЕТКИ", none: "—", latency: "Время анализа", confidence: "Уверенность AI",
+    recommendation: "РЕКОМЕНДАЦИЯ", notes: "КЛИНИЧЕСКИЕ ЗАМЕТКИ", none: "—", latency: "Время анализа", other: "Второй глаз", otherNone: "не проверен", unreadable: "СНИМОК НЕПРИГОДЕН — ПЕРЕСНЯТЬ", weakPhoto: "Снимок может быть размыт или затемнён: результат менее надёжен.",
     noDetail: "Подробный ответ модели для этой записи недоступен. Показаны итоговые значения.", demo: "Демо-запись",
     disclaimer: "Отчёт сформирован системой AI-скрининга VEYA и служит поддержкой клинического решения, а не его заменой. Это не диагноз. Все результаты должны быть подтверждены врачом-офтальмологом.",
     reasoning: "ОБОСНОВАНИЕ ИИ", heatmap: "Карта внимания ИИ (Grad-CAM)", when: "Когда", actions: "Что сделать", exams: "Обследования",
@@ -56,10 +57,10 @@ const L: Record<ReportLanguage, Record<string, string>> = {
   kk: {
     title: "Торлы қабықтың AI-скрининг есебі", reportNo: "Есеп №", generated: "Құрылды", clinic: "Клиника", clinician: "Дәрігер",
     patient: "ПАЦИЕНТ", name: "Аты-жөні", pid: "Пациент ID / ЖСН", age: "Жасы", eye: "Көз", od: "OD · оң", os: "OS · сол", scanDate: "Скрининг күні",
-    image: "КӨЗ ТҮБІНІҢ СУРЕТІ", triage: "ТРИАЖ", high: "ЖОҒАРЫ ҚАУІП — ЖОЛДАМА ҰСЫНЫЛАДЫ", check: "КҮМӘНДІ НӘТИЖЕ — ОФТАЛЬМОЛОГ ТЕКСЕРУІ ҚАЖЕТ", normal: "БЕЛГІЛЕР АНЫҚТАЛМАДЫ",
-    findings: "AI ТАЛДАУ НӘТИЖЕЛЕРІ", condition: "Жағдай", probability: "Ықтималдық", result: "Нәтиже", uncertain: "Тексеру қажет", positive: "Оң", negative: "Теріс",
+    image: "КӨЗ ТҮБІНІҢ СУРЕТІ", triage: "ТРИАЖ", high: "БЕЛГІЛЕР БАР — ЖОЛДАМА ҰСЫНЫЛАДЫ", check: "КҮМӘНДІ НӘТИЖЕ — ОФТАЛЬМОЛОГ ТЕКСЕРУІ ҚАЖЕТ", normal: "БЕЛГІЛЕР АНЫҚТАЛМАДЫ",
+    findings: "AI ТАЛДАУ НӘТИЖЕЛЕРІ", condition: "Жағдай", probability: "ЖИ бағасы /100", result: "Нәтиже", uncertain: "Тексеру қажет", positive: "Белгілер бар", negative: "Белгі жоқ",
     grades: "Диабеттік ретинопатия дәрежелері бойынша бөлу", grade: "Дәреже", gradeNames: "ДР жоқ|Жеңіл|Орташа|Ауыр|Пролиферативті",
-    recommendation: "ҰСЫНЫС", notes: "КЛИНИКАЛЫҚ ЖАЗБАЛАР", none: "—", latency: "Талдау уақыты", confidence: "AI сенімділігі",
+    recommendation: "ҰСЫНЫС", notes: "КЛИНИКАЛЫҚ ЖАЗБАЛАР", none: "—", latency: "Талдау уақыты", other: "Екінші көз", otherNone: "тексерілмеген", unreadable: "СУРЕТ ЖАРАМСЫЗ — ҚАЙТА ТҮСІРУ", weakPhoto: "Сурет бұлыңғыр немесе қараңғы болуы мүмкін: нәтиже сенімсіздеу.",
     noDetail: "Бұл жазба үшін модельдің толық жауабы жоқ. Қорытынды мәндер көрсетілген.", demo: "Демо жазба",
     disclaimer: "Есепті VEYA AI-скрининг жүйесі құрды. Ол клиникалық шешімді алмастырмайды, тек қолдайды. Бұл диагноз емес. Барлық нәтижелерді офтальмолог дәрігер растауы тиіс.",
     reasoning: "ЖИ НЕГІЗДЕМЕСІ", heatmap: "ЖИ назар картасы (Grad-CAM)", when: "Қашан", actions: "Не істеу керек", exams: "Тексерулер",
@@ -118,6 +119,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
   const analysis = interpret(scan.result, t);
   const hasDetail = analysis.hasResult;
   const highRisk = hasDetail ? analysis.highRisk : scan.risk === "High risk";
+  const unreadable = analysis.level === "ungradable";
   const generatedAt = formatDateTime(new Date().toISOString(), "", language);
   const scannedAt = formatDateTime(scan.scannedAt, `${scan.date}, ${scan.time}`, language);
 
@@ -149,7 +151,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
       [s.age, scan.age || s.none],
       [s.eye, scan.eye === "OD" ? s.od : s.os],
       [s.scanDate, scannedAt],
-      [s.confidence, scan.score],
+      [s.other, scan.otherEye ? `${scan.otherEye.eye}: ${scan.otherEye.title}${scan.otherEye.timeframe ? `, ${scan.otherEye.timeframe}` : ""}` : s.otherNone],
       ...(scan.latencyMs ? [[s.latency, `${(scan.latencyMs / 1000).toFixed(1)} s`] as [string, string]] : []),
     ]),
     ...(scan.source === "demo" ? [{ text: s.demo, fontSize: 8, italics: true, color: C.muted, margin: [0, 4, 0, 0] } as Content] : []),
@@ -168,11 +170,12 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
   content.push({
     table: { widths: ["*"], body: [[{
       stack: [
-        { text: !highRisk ? s.normal : analysis.metrics.some((m) => m.status === "positive") || !hasDetail ? s.high : s.check, bold: true, fontSize: 10, color: highRisk ? C.red : C.deep, characterSpacing: 0.4 },
+        { text: unreadable ? s.unreadable : !highRisk ? s.normal : analysis.metrics.some((m) => m.status === "positive") || !hasDetail ? s.high : s.check, bold: true, fontSize: 10, color: highRisk ? C.red : C.deep, characterSpacing: 0.4 },
         ...(hasDetail ? [
           { text: analysis.statusTitle, bold: true, fontSize: 12, color: C.ink, margin: [0, 5, 0, 2] } as Content,
-          { text: scan.recommendations ? `${scan.recommendations.headline} — ${scan.recommendations.timeframe}.` : analysis.statusDetail, fontSize: 9, color: C.ink, lineHeight: 1.25 } as Content,
+          { text: adviceLine(scan.result, scan.recommendations, t) ?? analysis.statusDetail, fontSize: 9, color: C.ink, lineHeight: 1.25 } as Content,
         ] : []),
+        ...(scan.result?.photo?.retake && !unreadable ? [{ text: s.weakPhoto, fontSize: 8.5, italics: true, color: C.amber, margin: [0, 4, 0, 0] } as Content] : []),
       ],
       fillColor: highRisk ? C.redSoft : C.soft,
       margin: [10, 8, 10, 9],
@@ -181,8 +184,10 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
   });
 
   // Findings
-  content.push(label(s.findings));
-  if (hasDetail) {
+  if (!unreadable) content.push(label(s.findings));
+  if (unreadable) {
+    // no numbers: they would describe the dirt on the lens, not the eye
+  } else if (hasDetail) {
     content.push({
       table: {
         headerRows: 1,
@@ -191,7 +196,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
           [s.condition, s.probability, s.result].map((h) => ({ text: h, bold: true, fontSize: 8.5, color: C.muted })),
           ...analysis.metrics.map((m) => [
             { text: m.label, fontSize: 10, color: C.ink, bold: true },
-            { text: `${m.value}%`, fontSize: 10, color: C.ink },
+            { text: String(m.value), fontSize: 10, color: C.ink },
             { text: m.status === "positive" ? s.positive : m.status === "uncertain" ? s.uncertain : s.negative, fontSize: 10, bold: m.status !== "negative", color: m.status === "positive" ? C.red : m.status === "uncertain" ? C.amber : C.deep },
           ]),
         ],
@@ -265,7 +270,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
       if (block.exams.length) content.push({ text: s.exams, fontSize: 8, color: C.muted, margin: [0, 4, 0, 2] }, { ul: block.exams.map((a) => ({ text: a, fontSize: 8.5 })) });
     }
     if (rec.general.length) content.push({ ul: rec.general.map((a) => ({ text: a, fontSize: 8.5 })), margin: [0, 8, 0, 0] });
-    content.push({
+    if (rec.red_flags.length) content.push({
       table: { widths: ["*"], body: [[{
         stack: [
           { text: rec.red_flags_title, bold: true, fontSize: 8.5, color: C.red },
@@ -351,3 +356,6 @@ export async function downloadReport(scan: ReportScan, language: ReportLanguage,
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return name;
 }
+
+/** Loads the PDF code ahead of time, so a report can be saved when the internet is gone. */
+export const preloadReport = () => loadPdfMake().then(() => undefined);

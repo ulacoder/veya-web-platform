@@ -1,7 +1,7 @@
 // Client-side image helpers: validation, a lightweight quality check and a compact preview
 // that is small enough to keep in the scan history and embed into the PDF report.
 
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"];
 
 export type ImageCheck = {

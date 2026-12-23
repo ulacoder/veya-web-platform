@@ -7,6 +7,7 @@ import {
   CircleCheck,
   CircleHelp,
   Download,
+  Eye,
   FileDown,
   FileText,
   History,
@@ -34,13 +35,13 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { interpret, isHighRisk, type Explanation, type InferenceResult, type ModelResult, type Recommendations } from "@/lib/clinical";
+import { adviceLine, diseaseStatus, interpret, isHighRisk, resultLevel, type Level, type Explanation, type InferenceResult, type ModelResult, type Recommendations } from "@/lib/clinical";
 import { inspectImage, validateImageFile, type ImageCheck } from "@/lib/image";
-import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, representativeFrame, type FrameAnswer, type VideoFrame } from "@/lib/video";
-import { downloadReport } from "@/lib/report";
-import { LOCAL_ENDPOINT, requestPrediction, ServerError } from "@/lib/inference";
+import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, mergeFrames, type VideoFrame } from "@/lib/video";
+import { downloadReport, preloadReport } from "@/lib/report";
+import { LOCAL_ENDPOINT, requestPrediction, ServerError, wakeServer } from "@/lib/inference";
 import { makeBackup, mergeScans, parseBackup } from "@/lib/backup";
-import { api, ApiError, cloudState, isPending, joinScans, sendPending, type CloudState, type CloudUser } from "@/lib/cloud";
+import { api, ApiError, cloudState, fetchScreenings, isPending, joinScans, sendPending, type CloudState, type CloudUser } from "@/lib/cloud";
 import AdminScreen from "@/pages/Admin";
 import { findDraft, holdDraft, removeDraft, removeDrafts, saveDraft, type Draft } from "@/lib/draft";
 import { FundusArt } from "@/components/FundusArt";
@@ -55,7 +56,7 @@ const AUTH_USERS_KEY = "veya_mock_users";
 const ACTIVE_PROFILE_KEY = "veya_active_profile";
 function readProfiles(): Profile[] { try { const value = JSON.parse(localStorage.getItem(AUTH_USERS_KEY) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function activeProfile(): Profile | null { const id = localStorage.getItem(ACTIVE_PROFILE_KEY); return readProfiles().find((profile) => profile.id === id) || null; }
-function profileInitials(name: string) { return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "DR"; }
+function profileInitials(name: string) { return name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]?.toUpperCase()).join("") || "DR"; }
 // A clinic's own server sets a path such as /api/predict, so the address follows the site.
 const DEFAULT_INFERENCE_ENDPOINT = new URL(import.meta.env.VITE_INFERENCE_API_URL || "https://veya-inference.onrender.com/predict", window.location.origin).toString();
 const ENDPOINT_STORAGE_KEY = "veya_api_endpoint";
@@ -84,7 +85,7 @@ function saveInferenceEndpoint(value: string) {
   } catch { /* storage unavailable: keep using the default */ }
   return url && isUsableEndpoint(url) ? url : DEFAULT_INFERENCE_ENDPOINT;
 }
-function profileHistoryKey() { return `${HISTORY_STORAGE_KEY_BASE}_${localStorage.getItem(ACTIVE_PROFILE_KEY) || "guest"}`; }
+function profileHistoryKey(owner = localStorage.getItem(ACTIVE_PROFILE_KEY)) { return `${HISTORY_STORAGE_KEY_BASE}_${owner || "guest"}`; }
 // The API writes the explanation and recommendations in the language it is asked for.
 function withLanguage(endpoint: string, language: Language) {
   try {
@@ -116,9 +117,9 @@ const clinicalTranslations: Record<Language, Record<string, string>> = {
   kk: { uncertainTitle: "Офтальмолог тексеруі қажет", uncertainDetail: "ЖИ нәтижесі күмәнді: {list}. Соңғы шешімді дәрігер қабылдайды.", uncertainShort: "Тексеру қажет", drDetectedNoStage: "Диабеттік ретинопатия белгілері; сатысын офтальмолог анықтайды.", readySignal: "Сигнал|дайын.", noDr: "Ауру белгілері анықталмады", healthyRetina: "Барлық көрсеткіштер скрининг шегінен төмен: ретинопатия {dr}%, глаукома {gl}%, катаракта {cat}%.", drName: "Диабеттік ретинопатия", drProbability: "Ауру ықтималдығы {value}% (дәрежесі: {grade})", grade: "Дәреже", glaucomaName: "Глаукома", cataractName: "Катаракта", probability: "Ықтималдық {value}%", diseasePositive: "ОҢ НӘТИЖЕ", diseaseNegative: "Теріс", patientInference: "Нақты модель талдауы аяқталды.", fundusImage: "КӨЗ ТҮБІНІҢ СУРЕТІ", uploadedPreview: "Сурет алдын ала көрінісі", inferenceTitle: "VEYA AI талдауы", gradeMild: "{grade}-дәреже: өзгерістер анықталды, офтальмологтың шұғыл тексеруі қажет.", gradeModerate: "{grade}-дәреже: айқын өзгерістер анықталды, офтальмологқа шұғыл қаралу қажет.", gradeSevere: "{grade}-дәреже: ауыр өзгерістер, офтальмологқа шұғыл жолдану қажет.", drDetected: "Диабеттік ретинопатия анықталды", glaucomaDetected: "Глаукома белгілері анықталды", cataractDetected: "Катаракта белгілері анықталды", glaucomaDetail: "Глаукома ықтималдығы: {value}%. Офтальмолог тексеруі және көз ішілік қысымды өлшеу қажет.", cataractDetail: "Катаракта ықтималдығы: {value}%. Офтальмолог тексеруі қажет.", multipleDetected: "Бірнеше жағдай анықталды", detectedConditions: "Анықталғаны", comprehensiveExam: "Офтальмологтың шұғыл кешенді тексеруі қажет." },
 };
 const dashboardTranslations: Record<Language, Record<string, string>> = {
-  en: { screenEarlier: "Screen earlier.", seeClearer: "See clearer.", heroDescription: "Veya makes retinal screening accessible in every clinic — with a result in under 30 seconds.", modelReadyFooter: "Model endpoint ready", analysisTime: "~ 30 sec analysis", today: "TODAY AT A GLANCE", practicePulse: "Practice pulse", screeningsToday: "Screenings today", fromYesterday: "+6 from yesterday", highRiskDetected: "High risk detected", needsFollowup: "Needs follow-up", avgLatency: "Avg AI latency", last30: "Last 30 screenings", whatSees: "WHAT VEYA SEES", signalsDecision: "Three signals. One clearer decision.", signalsDescription: "Retinal patterns are screened for early signs of diabetic retinopathy, glaucoma, and cataract.", retinopathy: "Retinopathy", glaucoma: "Glaucoma", cataract: "Cataract", recentActivity: "RECENT ACTIVITY", latestScreenings: "Latest screenings" },
-  ru: { screenEarlier: "Начните скрининг раньше.", seeClearer: "Видите яснее.", heroDescription: "Veya делает скрининг сетчатки доступным в каждой клинике — результат менее чем за 30 секунд.", modelReadyFooter: "Модель готова", analysisTime: "~ 30 сек анализа", today: "СЕГОДНЯ", practicePulse: "Пульс клиники", screeningsToday: "Скринингов сегодня", fromYesterday: "+6 со вчера", highRiskDetected: "Высокий риск", needsFollowup: "Нужно наблюдение", avgLatency: "Средняя задержка AI", last30: "Последние 30 скринингов", whatSees: "ЧТО ВИДИТ VEYA", signalsDecision: "Три сигнала. Одно ясное решение.", signalsDescription: "Паттерны сетчатки проверяются на ранние признаки диабетической ретинопатии, глаукомы и катаракты.", retinopathy: "Ретинопатия", glaucoma: "Глаукома", cataract: "Катаракта", recentActivity: "НЕДАВНЯЯ АКТИВНОСТЬ", latestScreenings: "Последние скрининги" },
-  kk: { screenEarlier: "Скринингті ертерек бастаңыз.", seeClearer: "Анығырақ көріңіз.", heroDescription: "Veya әр клиникада торлы қабық скринингін қолжетімді етеді — нәтиже 30 секундтан аз уақытта дайын.", modelReadyFooter: "Модель дайын", analysisTime: "~ 30 сек талдау", today: "БҮГІНГІ ШОЛУ", practicePulse: "Клиника көрсеткіші", screeningsToday: "Бүгінгі скринингтер", fromYesterday: "Кешегіден +6", highRiskDetected: "Жоғары қауіп", needsFollowup: "Бақылау қажет", avgLatency: "AI орташа кідірісі", last30: "Соңғы 30 скрининг", whatSees: "VEYA НЕНІ КӨРЕДІ", signalsDecision: "Үш сигнал. Бір анық шешім.", signalsDescription: "Торлы қабық үлгілері диабеттік ретинопатия, глаукома және катарактаның ерте белгілеріне тексеріледі.", retinopathy: "Ретинопатия", glaucoma: "Глаукома", cataract: "Катаракта", recentActivity: "СОҢҒЫ ӘРЕКЕТТЕР", latestScreenings: "Соңғы скринингтер" },
+  en: { screenEarlier: "Screen earlier.", seeClearer: "See clearer.", heroDescription: "Veya makes retinal screening accessible in every clinic — with a result in about a minute.", modelReadyFooter: "Model endpoint ready", analysisTime: "~ 30 sec analysis", today: "TODAY AT A GLANCE", practicePulse: "Practice pulse", screeningsToday: "Screenings today", fromYesterday: "+6 from yesterday", highRiskDetected: "High risk detected", needsFollowup: "Needs follow-up", avgLatency: "Avg AI latency", last30: "Last 30 screenings", whatSees: "WHAT VEYA SEES", signalsDecision: "Three signals. One clearer decision.", signalsDescription: "Retinal patterns are screened for early signs of diabetic retinopathy, glaucoma, and cataract.", retinopathy: "Retinopathy", glaucoma: "Glaucoma", cataract: "Cataract", recentActivity: "RECENT ACTIVITY", latestScreenings: "Latest screenings" },
+  ru: { screenEarlier: "Начните скрининг раньше.", seeClearer: "Видите яснее.", heroDescription: "Veya делает скрининг сетчатки доступным в каждой клинике — результат примерно за минуту.", modelReadyFooter: "Модель готова", analysisTime: "~ 30 сек анализа", today: "СЕГОДНЯ", practicePulse: "Пульс клиники", screeningsToday: "Скринингов сегодня", fromYesterday: "+6 со вчера", highRiskDetected: "Высокий риск", needsFollowup: "Нужно наблюдение", avgLatency: "Средняя задержка AI", last30: "Последние 30 скринингов", whatSees: "ЧТО ВИДИТ VEYA", signalsDecision: "Три сигнала. Одно ясное решение.", signalsDescription: "Паттерны сетчатки проверяются на ранние признаки диабетической ретинопатии, глаукомы и катаракты.", retinopathy: "Ретинопатия", glaucoma: "Глаукома", cataract: "Катаракта", recentActivity: "НЕДАВНЯЯ АКТИВНОСТЬ", latestScreenings: "Последние скрининги" },
+  kk: { screenEarlier: "Скринингті ертерек бастаңыз.", seeClearer: "Анығырақ көріңіз.", heroDescription: "Veya әр клиникада торлы қабық скринингін қолжетімді етеді — нәтиже шамамен бір минутта дайын.", modelReadyFooter: "Модель дайын", analysisTime: "~ 30 сек талдау", today: "БҮГІНГІ ШОЛУ", practicePulse: "Клиника көрсеткіші", screeningsToday: "Бүгінгі скринингтер", fromYesterday: "Кешегіден +6", highRiskDetected: "Жоғары қауіп", needsFollowup: "Бақылау қажет", avgLatency: "AI орташа кідірісі", last30: "Соңғы 30 скрининг", whatSees: "VEYA НЕНІ КӨРЕДІ", signalsDecision: "Үш сигнал. Бір анық шешім.", signalsDescription: "Торлы қабық үлгілері диабеттік ретинопатия, глаукома және катарактаның ерте белгілеріне тексеріледі.", retinopathy: "Ретинопатия", glaucoma: "Глаукома", cataract: "Катаракта", recentActivity: "СОҢҒЫ ӘРЕКЕТТЕР", latestScreenings: "Соңғы скринингтер" },
 };
 const workflowTranslations: Record<Language, Record<string, string>> = {
   en: { essentials: "Let’s start with|the essentials.", context: "A few details help Veya contextualize the screening. You can add the clinical note later.", captureFundus: "Capture the|fundus image.", captureHelp: "Upload a sharp, well-focused image of the retina.", age: "Age", reviewImage: "Review image" },
@@ -140,6 +141,47 @@ const reliabilityTranslations: Record<Language, Record<string, string>> = {
   en: { answeredLocally: "The server is unavailable. This answer came from the AI on this laptop.", backup: "Backup of the history", backupHelp: "One file with all screenings. It contains patient data, so keep it in a safe place.", backupSave: "Save", restore: "Restore from a backup", restoreHelp: "Adds screenings from the file. Existing ones stay as they are.", restoreBtn: "Choose file", restored: "Screenings restored: {n}", restoreFailed: "This is not a VEYA backup file.", restoreTooMany: "Only the 100 latest screenings fit in this browser. Keep the backup file.", backupEmpty: "There are no saved screenings yet." },
   ru: { answeredLocally: "Сервер недоступен. Ответ дал ИИ на этом ноутбуке.", backup: "Резервная копия истории", backupHelp: "Один файл со всеми скринингами. В нём данные пациентов, храните его в надёжном месте.", backupSave: "Сохранить", restore: "Восстановить из копии", restoreHelp: "Добавит скрининги из файла. Те, что уже есть, не изменятся.", restoreBtn: "Выбрать файл", restored: "Восстановлено скринингов: {n}", restoreFailed: "Это не файл резервной копии VEYA.", restoreTooMany: "В браузере помещаются только 100 последних скринингов. Сохраните файл копии.", backupEmpty: "Сохранённых скринингов пока нет." },
   kk: { answeredLocally: "Сервер қолжетімсіз. Жауапты осы ноутбуктегі ЖИ берді.", backup: "Тарихтың сақтық көшірмесі", backupHelp: "Барлық скринингтер бір файлда. Онда пациент деректері бар, қауіпсіз жерде сақтаңыз.", backupSave: "Сақтау", restore: "Көшірмеден қалпына келтіру", restoreHelp: "Файлдағы скринингтерді қосады. Бұрыннан барлары өзгермейді.", restoreBtn: "Файл таңдау", restored: "Қалпына келтірілген скринингтер: {n}", restoreFailed: "Бұл VEYA сақтық көшірмесінің файлы емес.", restoreTooMany: "Браузерге тек соңғы 100 скрининг сыяды. Көшірме файлын сақтап қойыңыз.", backupEmpty: "Сақталған скринингтер әлі жоқ." },
+};
+const reviewTranslations: Record<Language, Record<string, string>> = {
+  en: {
+    seeDoctor: "See an ophthalmologist",
+    level_risk: "Signs found", level_check: "Check needed", level_ok: "No signs", level_ungradable: "Unreadable photo", highRiskFilter: "Refer", normalFilter: "No signs", highRiskDetected: "Refer to a doctor", normal: "No signs",
+    ungradableTitle: "The photo cannot be analysed", ungradableDetail: "The AI cannot see the optic disc. Retake the photo. If the second one is unreadable too, refer the patient to an ophthalmologist: an opacity may be hiding the retina.", retakePhoto: "Retake the photo", photoWarning: "The photo may be blurred, dark or have glare, so the answer below is less reliable. Retake it if you can.",
+    needName: "Enter the patient's name.", needAge: "Check the age.", needIin: "An IIN has 12 digits. Check the number.", needConsent: "The patient's consent is needed.", consentText: "The patient agrees to the eye photo and its analysis by AI", idAuto: "Blank = automatic number", needEye: "Choose the eye first.",
+    oneEyeOnly: "Only one eye has been checked.", secondEye: "Photograph the {eye}", worseEye: "Go by the eye with the worse result.", samePatient: "New screening of this patient", analysisBusy: "Wait for the current analysis to finish.",
+    aiScore: "AI score, not a probability of disease", noDr: "No signs found", routineDetail: "The AI found no signs. This does not rule out disease: with complaints an eye examination is needed. Repeat screening in 12 months.", healthyRetina: "The AI found no signs of retinopathy, glaucoma or cataract. This does not rule out disease.",
+    drDetected: "Signs of diabetic retinopathy", gradeMild: "Early changes (stage 1). An ophthalmologist should examine the eye.", gradeModerate: "Moderate changes (stage 2). An ophthalmologist should examine the eye.", gradeSevere: "Severe changes (stage {grade}). Urgent referral to an ophthalmologist.",
+    referDilated: "Refer to an ophthalmologist", modelInference: "Only the photo goes to the AI server. The patient's name stays here.", qualityGood: "Size and brightness are fine", timeout: "The AI service did not respond in time.", coldStart: "The AI server is waking up. This can take a minute or two.", analyzing: "Analysing…",
+    fileTooLarge: "The file is larger than 25 MB. Choose a smaller image.", imageHint: "Photo JPG/PNG up to 25 MB, or video MP4/MOV up to 300 MB. From a video Veya picks the sharpest frames itself.", storageFull: "The browser storage is full, this screening is NOT saved. Save the PDF now and connect to the internet so that the waiting screenings can be sent.",
+    videoResultNote: "{n} frames analysed, the report shows the most typical one. A sign seen on at least one frame is marked as “check needed”. Frames agreeing: retinopathy {dr}/{n}, glaucoma {gl}/{n}, cataract {cat}/{n}.",
+    backupHelp: "The screenings kept in this browser. The file contains patient data, so keep it in a safe place.", avgLatency: "Average analysis time"
+  },
+  ru: {
+    seeDoctor: "К офтальмологу",
+    level_risk: "Есть признаки", level_check: "Нужна проверка", level_ok: "Без признаков", level_ungradable: "Снимок непригоден", highRiskFilter: "К офтальмологу", normalFilter: "Без признаков", highRiskDetected: "К офтальмологу", normal: "Без признаков",
+    ungradableTitle: "Снимок непригоден для анализа", ungradableDetail: "ИИ не видит диск зрительного нерва. Переснимите глаз. Если второй снимок тоже не читается, направьте пациента к офтальмологу: сетчатку может закрывать помутнение.", retakePhoto: "Переснять", photoWarning: "Снимок может быть размыт, затемнён или с бликом, поэтому ответ ниже менее надёжен. Если можно, переснимите.",
+    needName: "Укажите имя пациента.", needAge: "Проверьте возраст.", needIin: "В ИИН 12 цифр. Проверьте номер.", needConsent: "Нужно согласие пациента.", consentText: "Пациент согласен на снимок глаза и его анализ ИИ", idAuto: "Пусто = номер сам", needEye: "Сначала выберите глаз.",
+    oneEyeOnly: "Проверен только один глаз.", secondEye: "Снять {eye}", worseEye: "Ориентируйтесь на глаз с худшим результатом.", samePatient: "Новый скрининг этого пациента", analysisBusy: "Дождитесь конца текущего анализа.",
+    aiScore: "Оценка ИИ, а не вероятность болезни", noDr: "Признаков не выявлено", routineDetail: "ИИ не нашёл признаков. Это не исключает болезнь: при жалобах нужен осмотр офтальмолога. Повторный скрининг через 12 месяцев.", healthyRetina: "ИИ не нашёл признаков ретинопатии, глаукомы и катаракты. Это не исключает болезнь.",
+    drDetected: "Признаки диабетической ретинопатии", gradeMild: "Начальные изменения (стадия 1). Нужен осмотр офтальмолога.", gradeModerate: "Умеренные изменения (стадия 2). Нужен осмотр офтальмолога.", gradeSevere: "Тяжёлые изменения (стадия {grade}). Срочно к офтальмологу.",
+    referDilated: "Направить к офтальмологу", modelInference: "На сервер ИИ уходит только снимок. Имя пациента остаётся здесь.", qualityGood: "Размер и яркость в норме", timeout: "ИИ не ответил вовремя.", coldStart: "Сервер ИИ просыпается. Это может занять минуту-две.", analyzing: "Анализируем…",
+    fileTooLarge: "Файл больше 25 МБ. Выберите снимок поменьше.", imageHint: "Фото JPG/PNG до 25 МБ или видео MP4/MOV до 300 МБ. Из видео Veya сама выберет самые чёткие кадры.", storageFull: "Память браузера заполнена, этот скрининг НЕ сохранён. Сохраните PDF сейчас и подключите интернет, чтобы ждущие скрининги ушли в базу.",
+    videoResultNote: "Проанализировано кадров: {n}, в отчёте самый типичный. Признак хотя бы на одном кадре отмечен как «нужна проверка». Совпадение кадров: ретинопатия {dr}/{n}, глаукома {gl}/{n}, катаракта {cat}/{n}.",
+    backupHelp: "Скрининги, которые хранятся в этом браузере. В файле данные пациентов, держите его в надёжном месте.", avgLatency: "Среднее время анализа",
+  },
+  kk: {
+    seeDoctor: "Офтальмологқа",
+    level_risk: "Белгілер бар", level_check: "Тексеру қажет", level_ok: "Белгісіз", level_ungradable: "Сурет жарамсыз", highRiskFilter: "Офтальмологқа", normalFilter: "Белгісіз", highRiskDetected: "Офтальмологқа", normal: "Белгісіз",
+    ungradableTitle: "Сурет талдауға жарамсыз", ungradableDetail: "ЖИ көру нервінің дискін көрмейді. Көзді қайта түсіріңіз. Екінші сурет те оқылмаса, пациентті офтальмологқа жіберіңіз: торды бұлыңғырлық жауып тұруы мүмкін.", retakePhoto: "Қайта түсіру", photoWarning: "Сурет бұлыңғыр, қараңғы немесе жарқылы бар болуы мүмкін, сондықтан төмендегі жауап сенімсіздеу. Мүмкін болса, қайта түсіріңіз.",
+    needName: "Пациенттің атын енгізіңіз.", needAge: "Жасын тексеріңіз.", needIin: "ЖСН-де 12 сан бар. Нөмірді тексеріңіз.", needConsent: "Пациенттің келісімі қажет.", consentText: "Пациент көз суретіне және оны ЖИ талдауына келіседі", idAuto: "Бос = нөмір өзі қойылады", needEye: "Алдымен көзді таңдаңыз.",
+    oneEyeOnly: "Тек бір көз тексерілді.", secondEye: "{eye} түсіру", worseEye: "Нәтижесі нашар көзге сүйеніңіз.", samePatient: "Осы пациенттің жаңа скринингі", analysisBusy: "Ағымдағы талдаудың аяқталуын күтіңіз.",
+    aiScore: "ЖИ бағасы, ауру ықтималдығы емес", noDr: "Белгілер анықталмады", routineDetail: "ЖИ белгілерді таппады. Бұл ауруды жоққа шығармайды: шағым болса, офтальмологтың тексеруі қажет. Қайта скрининг 12 айдан кейін.", healthyRetina: "ЖИ ретинопатия, глаукома және катаракта белгілерін таппады. Бұл ауруды жоққа шығармайды.",
+    drDetected: "Диабеттік ретинопатия белгілері", gradeMild: "Бастапқы өзгерістер (1-саты). Офтальмологтың тексеруі қажет.", gradeModerate: "Орташа өзгерістер (2-саты). Офтальмологтың тексеруі қажет.", gradeSevere: "Ауыр өзгерістер ({grade}-саты). Шұғыл түрде офтальмологқа.",
+    referDilated: "Офтальмологқа жіберу", modelInference: "ЖИ серверіне тек сурет жіберіледі. Пациенттің аты осында қалады.", qualityGood: "Өлшемі мен жарықтығы қалыпты", timeout: "ЖИ уақытында жауап бермеді.", coldStart: "ЖИ сервері оянуда. Бұл бір-екі минут алуы мүмкін.", analyzing: "Талдау жүріп жатыр…",
+    fileTooLarge: "Файл 25 МБ-тан үлкен. Кішірек сурет таңдаңыз.", imageHint: "JPG/PNG сурет 25 МБ дейін немесе MP4/MOV бейне 300 МБ дейін. Бейнеден Veya ең анық кадрларды өзі таңдайды.", storageFull: "Браузер жады толы, бұл скрининг САҚТАЛМАДЫ. PDF-ті қазір сақтаңыз және күтіп тұрған скринингтер базаға кетуі үшін интернетке қосылыңыз.",
+    videoResultNote: "Талданған кадрлар: {n}, есепте ең типтік кадр. Кемінде бір кадрдағы белгі «тексеру қажет» деп көрсетіледі. Кадрлардың сәйкестігі: ретинопатия {dr}/{n}, глаукома {gl}/{n}, катаракта {cat}/{n}.",
+    backupHelp: "Осы браузерде сақталған скринингтер. Файлда пациент деректері бар, қауіпсіз жерде сақтаңыз.", avgLatency: "Талдаудың орташа уақыты",
+  },
 };
 const cloudTranslations: Record<Language, Record<string, string>> = {
   en: { admin: "Admin", historyCloud: "Screenings are saved in the clinic database.", cloudUnreachable: "The server is not answering. Check the internet and try again.", passwordTitle: "Password", passwordCurrent: "Current password", passwordNew: "New password", passwordShort: "At least 10 characters.", passwordSave: "Change password", passwordChanged: "Password changed. Other devices are signed out.", wrongCredentials: "Incorrect email or password.", wrongPassword: "The current password is wrong.", samePassword: "The new password must be different.", wrongCode: "Wrong access code.", signupClosed: "Creating clinics is turned off on this server.", tooManyAttempts: "Too many attempts. Wait 15 minutes.", emailTaken: "This email is already registered.", checkFields: "Check the fields.", newClinic: "Connect a clinic", newClinicHelp: "You become the administrator and add your doctors yourself.", cloudSubtitle: "Use the email and password your administrator gave you.", deviceSubtitle: "This profile lives only on this device.", accessCode: "Access code from VEYA", useDevice: "Profile on this device", useCloud: "Clinic account", cloudAuthNote: "Screenings are saved in the clinic database.", firstPassword: "Set your password", firstPasswordHelp: "The password from the administrator is temporary.", signInAgain: "Please sign in again. Unsent screenings are kept on this device.", logoutPending: "Screenings not sent yet: {n}. They stay on this device until you sign in here again. Log out?", syncWaiting: "Waiting to be sent to the database: {n}. They are safe on this device.", syncOffline: "No connection to the database. You can keep working.", syncRefused: "The database refused a screening. It is kept on this device; make a backup in your profile.", syncNow: "Send now", analysisDone: "The analysis is ready.", analysisFailed: "The analysis did not finish.", analysisOpen: "Open", analysisResumed: "The page was reloaded. Continuing the analysis." },
@@ -176,6 +218,8 @@ type Patient = {
   syncedAt?: string; // saved in the clinic database
   syncError?: string;
   doctor?: string;
+  consentAt?: string; // the patient agreed to the photo and its analysis
+  restored?: boolean; // came back from a backup file
   partial?: boolean; // short copy from the server; the image and explanation load when it is opened
 };
 
@@ -188,9 +232,9 @@ function readFlag(key: string, fallback: boolean) { const value = readSetting(ke
 function uid() { try { return crypto.randomUUID(); } catch { return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`; } }
 function scanKey(scan: Patient) { return scan.recordId || `${scan.id}|${scan.scannedAt || `${scan.date} ${scan.time}`}`; }
 
-function readSavedScans(): Patient[] {
+function readSavedScans(owner?: string): Patient[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(profileHistoryKey()) || "[]");
+    const saved = JSON.parse(localStorage.getItem(profileHistoryKey(owner)) || "[]");
     return Array.isArray(saved) ? saved : [];
   } catch {
     return [];
@@ -200,25 +244,32 @@ function readSavedScans(): Patient[] {
 function notifyHistory() { window.dispatchEvent(new Event("veya-history-updated")); }
 
 /** Writes the history, dropping stored images from the oldest scans if the browser quota is exceeded. */
-function writeScans(scans: Patient[]): boolean {
-  const cloud = Boolean(activeProfile()?.cloud);
+function writeScans(scans: Patient[], owner = localStorage.getItem(ACTIVE_PROFILE_KEY)): boolean {
+  const cloud = Boolean(readProfiles().find((profile) => profile.id === owner)?.cloud);
   // With a clinic database the oldest copies may go, but a screening that has not been sent yet never does.
   let room = 100 - (cloud ? scans.filter(isPending).length : 0);
   let next = cloud ? scans.filter((scan) => isPending(scan) || room-- > 0) : scans.slice(0, 100);
   let imagesDropped = false;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      localStorage.setItem(profileHistoryKey(), JSON.stringify(next));
+      localStorage.setItem(profileHistoryKey(owner), JSON.stringify(next));
       return !imagesDropped;
     } catch {
       if (cloud && next.some((scan) => !isPending(scan))) { // free space first by dropping copies the server already has
         const saved = next.filter((scan) => !isPending(scan));
         const drop = new Set(saved.slice(-Math.ceil(saved.length / 2)));
         next = next.filter((scan) => !drop.has(scan));
-        attempt--;
+        continue;
+      }
+      // Heat maps take the most space and matter least, so they go before the photos, oldest first.
+      const withMaps = next.map((scan, index) => (scan.explanation?.heatmap || scan.explanation?.heatmaps ? index : -1)).filter((index) => index > 0);
+      if (withMaps.length) {
+        const drop = new Set(withMaps.slice(-Math.max(1, Math.ceil(withMaps.length / 3))));
+        next = next.map((scan, index) => (drop.has(index) ? { ...scan, explanation: { ...scan.explanation!, heatmap: undefined, heatmaps: undefined } } : scan));
         continue;
       }
       const withImage = next.map((scan, index) => (scan.image ? index : -1)).filter((index) => index >= 0);
+      if (!withImage.length && cloud) return false; // only unsent patients are left: never delete them, refuse the new one
       if (!withImage.length) { next = next.slice(0, Math.max(1, Math.floor(next.length / 2))); continue; }
       const drop = new Set(withImage.slice(-Math.max(1, Math.ceil(withImage.length / 3))));
       next = next.map((scan, index) => (drop.has(index) ? { ...scan, image: undefined } : scan));
@@ -228,8 +279,9 @@ function writeScans(scans: Patient[]): boolean {
   return false;
 }
 
-function saveScan(scan: Patient) {
-  const ok = writeScans([scan, ...readSavedScans().filter((item) => scanKey(item) !== scanKey(scan))]);
+/** "owner" is the doctor who started the analysis: another one may have signed in since, in this or another tab. */
+function saveScan(scan: Patient, owner: string) {
+  const ok = writeScans([scan, ...readSavedScans(owner).filter((item) => scanKey(item) !== scanKey(scan))], owner);
   notifyHistory();
   return ok;
 }
@@ -246,8 +298,18 @@ function markScan(recordId: string, change: Partial<Patient>) {
   writeScans(readSavedScans().map((scan) => (scan.recordId === recordId ? { ...scan, ...change } : scan)));
 }
 
-function uploadScan({ recordId, source: _source, syncedAt: _at, syncError: _error, doctor: _doctor, partial: _partial, ...scan }: Patient) {
-  return api("PUT", `/screenings/${recordId}`, scan);
+function uploadScan({ recordId, source: _source, syncedAt: _at, syncError: _error, doctor: _doctor, partial: _partial, restored, ...scan }: Patient) {
+  return api("PUT", `/screenings/${recordId}${restored ? "?restore=1" : ""}`, scan);
+}
+
+/** When an account leaves this computer, only what the server does not have yet may stay on it. */
+function forgetSynced(owner: string) {
+  if (readProfiles().find((profile) => profile.id === owner)?.cloud) writeScans(readSavedScans(owner).filter((scan) => isPending(scan)), owner);
+}
+
+const LOGOUT_KEY = "veya_logout_pending"; // logged out without internet: close the session on the server later
+async function closeSession() {
+  try { localStorage.setItem(LOGOUT_KEY, "1"); await api("POST", "/auth/logout"); localStorage.removeItem(LOGOUT_KEY); } catch { /* repeated when the page opens or the internet returns */ }
 }
 
 async function deleteScan(scan: Patient): Promise<boolean> {
@@ -290,10 +352,10 @@ function scanWhen(scan: Patient, language: Language, t: (key: string) => string)
 function exportScansCsv(scans: Patient[], language: Language, t: (key: string) => string) {
   const pct = (value?: number) => (typeof value === "number" ? `${Math.round(value * 100)}%` : "");
   const rows = [
-    ["Patient", "Patient ID", "Age", "Date", "Eye", "Risk", "AI confidence", "DR grade", "Glaucoma", "Cataract", "Analysis time, s", "Notes", "Source"],
-    ...scans.map((scan) => [scan.name, scan.id, scan.age || "", scanWhen(scan, language, t), scan.eye, scan.risk, scan.score, scan.result?.dr_grade ? String(scan.result.dr_grade.class) : "", pct(scan.result?.glaucoma?.probability), pct(scan.result?.cataract?.probability), scan.latencyMs ? (scan.latencyMs / 1000).toFixed(1) : "", scan.notes || "", scan.source === "live" ? "Live" : "Demo"]),
+    ["Patient", "Patient ID", "Age", "Date", "Eye", "Result", "DR grade", "Glaucoma", "Cataract", "Analysis time, s", "Notes", "Source"],
+    ...scans.map((scan) => [scan.name, scan.id, scan.age || "", scanWhen(scan, language, t), scan.eye, t(`level_${levelOf(scan)}`), scan.result?.dr_grade ? String(scan.result.dr_grade.class) : "", pct(scan.result?.glaucoma?.probability), pct(scan.result?.cataract?.probability), scan.latencyMs ? (scan.latencyMs / 1000).toFixed(1) : "", scan.notes || "", scan.source === "live" ? "Live" : "Demo"]),
   ];
-  const csv = rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n");
+  const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`).join(",")).join("\r\n");
   // BOM so Excel opens Cyrillic text correctly.
   const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
@@ -315,7 +377,9 @@ function useReportExport() {
       const profile = activeProfile();
       let host = "";
       if (scan.source === "live") { try { host = new URL(readInferenceEndpoint()).host; } catch { host = ""; } }
-      const name = await downloadReport(scan, language, t, { name: profile?.name, hospital: profile?.hospital, email: profile?.email }, host);
+      const pair = otherEyeOf(scan, readSavedScans());
+      const otherEye = pair && { eye: pair.eye, title: interpret(pair.result, t).statusTitle, timeframe: levelOf(pair) === "ungradable" ? undefined : pair.recommendations?.timeframe };
+      const name = await downloadReport({ ...scan, otherEye }, language, t, { name: profile?.name, hospital: profile?.hospital, email: profile?.email }, host);
       toast.success(t("pdfReady").replace("{name}", name));
     } catch (error) {
       console.error(error);
@@ -369,9 +433,12 @@ function FundusThumb({ variant, image }: { variant: string; image?: string }) {
   return <span className={`thumb thumb--${variant}`} aria-hidden="true">{image ? <img src={image} alt="" /> : <FundusArt detail={false} />}</span>;
 }
 
-function RiskBadge({ risk }: { risk: Patient["risk"] }) {
+function levelOf(scan: Patient): Level { return scan.result ? resultLevel(scan.result) : scan.risk === "High risk" ? "risk" : "ok"; }
+
+function RiskBadge({ scan }: { scan: Patient }) {
   const { t } = useI18n();
-  return <span className={`badge badge--${risk === "High risk" ? "risk" : "ok"}`}>{risk === "High risk" ? <TriangleAlert size={13} /> : <CircleCheck size={13} />}{risk === "High risk" ? t("highRiskFilter") : t("normalFilter")}</span>;
+  const level = levelOf(scan);
+  return <span className={`badge badge--${level === "ungradable" ? "check" : level}`}>{level === "ok" ? <CircleCheck size={13} /> : level === "risk" ? <TriangleAlert size={13} /> : <CircleHelp size={13} />}{t(`level_${level}`)}</span>;
 }
 
 function formatToday(language: Language) {
@@ -401,16 +468,17 @@ function PatientRow({ patient, onClick, selectable, selected }: { patient: Patie
         <span className="patient-row__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span></span>
       </span>
       <span className="patient-row__eye">{patient.eye}</span>
-      <span className="patient-row__end"><RiskBadge risk={patient.risk} /><span className="patient-row__score">{patient.score}</span></span>
+      <span className="patient-row__end"><RiskBadge scan={patient} /></span>
       <ChevronRight size={18} className="patient-row__chev" aria-hidden="true" />
     </button>
   );
 }
 
-function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { history: Patient[]; onStart: () => void; onTab: (tab: TabKey) => void; onSelect: (patient: Patient) => void; onHelp: () => void }) {
+function Dashboard({ history: everything, onStart, onTab, onSelect, onHelp }: { history: Patient[]; onStart: () => void; onTab: (tab: TabKey) => void; onSelect: (patient: Patient) => void; onHelp: () => void }) {
   const { language, t } = useI18n();
   const profile = activeProfile();
   const stats = useMemo(() => {
+    const history = everything.filter((scan) => scan.source === "live"); // demo patients are not this clinic's work
     const today = new Date();
     const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
     const onDay = (scan: Patient, day: Date) => Boolean(scan.scannedAt) && new Date(scan.scannedAt as string).toDateString() === day.toDateString();
@@ -423,11 +491,11 @@ function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { history: Pat
       avgLatency: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length / 1000 : null,
       latencyCount: latencies.length,
       total: withResult.length,
-      dr: withResult.filter((scan) => (scan.result?.dr_grade?.class ?? 0) >= 1).length,
-      glaucoma: withResult.filter((scan) => scan.result?.glaucoma?.positive).length,
-      cataract: withResult.filter((scan) => scan.result?.cataract?.positive).length,
+      dr: withResult.filter((scan) => diseaseStatus(scan.result, "dr") === "positive").length,
+      glaucoma: withResult.filter((scan) => diseaseStatus(scan.result, "glaucoma") === "positive").length,
+      cataract: withResult.filter((scan) => diseaseStatus(scan.result, "cataract") === "positive").length,
     };
-  }, [history]);
+  }, [everything]);
   const delta = stats.todayCount - stats.yesterdayCount;
   const signed = (value: number) => `${value > 0 ? "+" : ""}${value}`;
   const firstName = (profile?.name || "").trim().split(/\s+/)[0] || "Doctor";
@@ -468,7 +536,7 @@ function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { history: Pat
       <div className="dash-grid">
         <section className="panel">
           <div className="panel__head"><h2>{t("latestScreenings")}</h2><button className="link-btn" onClick={() => onTab("history")}>{t("viewHistory")}<ChevronRight size={16} /></button></div>
-          {history.length ? <div className="list">{history.slice(0, 5).map((patient) => <PatientRow key={`${patient.source}-${scanKey(patient)}`} patient={patient} onClick={() => onSelect(patient)} />)}</div> : <div className="empty"><FundusArt className="empty__art" /><strong>{t("resultsEmpty")}</strong><span>{t("resultsEmptyHint")}</span><button className="btn btn--primary" onClick={onStart}>{t("start")}</button></div>}
+          {everything.length ? <div className="list">{everything.slice(0, 5).map((patient) => <PatientRow key={`${patient.source}-${scanKey(patient)}`} patient={patient} onClick={() => onSelect(patient)} />)}</div> : <div className="empty"><FundusArt className="empty__art" /><strong>{t("resultsEmpty")}</strong><span>{t("resultsEmptyHint")}</span><button className="btn btn--primary" onClick={onStart}>{t("start")}</button></div>}
         </section>
         <section className="panel panel--conditions">
           <div className="panel__head"><h2>{t("conditionsTitle")}</h2></div>
@@ -497,13 +565,17 @@ function Stepper({ step }: { step: number }) {
   );
 }
 
+type PatientForm = { name: string; age: string; id: string; notes: string };
+type Start = { form: PatientForm; eye: "OS" | "OD" | null };
 type AnalysisStatus = "idle" | "running" | "done" | "failed";
 
 /** Stays mounted while the user looks at other screens: unmounting it would cancel the request to the AI. */
-function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: boolean; draft: Draft | null; onStatus: (status: AnalysisStatus) => void; onBack: () => void; onOpenHistory: () => void }) {
+function Analysis({ active, draft, start, onStatus, onBack, onOpenHistory }: { active: boolean; draft: Draft | null; start: Start | null; onStatus: (status: AnalysisStatus) => void; onBack: () => void; onOpenHistory: () => void }) {
   const { language, t } = useI18n();
   const [step, setStep] = useState(1);
-  const [eye, setEye] = useState<"OS" | "OD">("OS");
+  const [eye, setEye] = useState<"OS" | "OD" | null>(start?.eye ?? null); // never preselected: a wrong eye cannot be corrected later
+  const [consent, setConsent] = useState(false);
+  const [formError, setFormError] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState("");
   const [fileUrl, setFileUrl] = useState("");
@@ -519,11 +591,13 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
   const [slowHint, setSlowHint] = useState(false);
   const [scanError, setScanError] = useState("");
   const [savedScan, setSavedScan] = useState<Patient | null>(null);
-  const [form, setForm] = useState({ name: "", age: "", id: "", notes: "" });
+  const [form, setForm] = useState<PatientForm>(start?.form ?? { name: "", age: "", id: "", notes: "" });
   const fileInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const recordId = useRef("");
+  const consentAt = useRef<string | undefined>(undefined);
+  const videoRun = useRef(0); // a photo chosen while a video is still being read must not be replaced by it
   const runNumber = useRef(0); // changes on cancel and on leaving, so an old run can never touch a newer one
   const status: AnalysisStatus = scanning ? "running" : step === 4 ? "done" : scanError ? "failed" : "idle";
   useEffect(() => { onStatus(status); }, [status, onStatus]);
@@ -533,7 +607,7 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
 
   const beginScan = async (afterSleep = false) => {
     const file = uploadedFile; const check = imageCheck; const owner = activeProfile()?.id;
-    if (!file || !owner || (scanning && !afterSleep)) return;
+    if (!file || !owner || !eye || (scanning && !afterSleep)) return;
     setScanning(true);
     setScanError("");
     setSlowHint(false);
@@ -542,7 +616,7 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
     let timedOut = false;
     const slowTimer = window.setTimeout(() => setSlowHint(true), 8000);
     const frames = (videoFrames?.frames ?? []).filter((f) => pickedFrames.includes(f.time));
-    const timeoutTimer = window.setTimeout(() => { timedOut = true; controller.abort(); }, 240_000 + Math.max(0, frames.length - 1) * 45_000);
+    const timeoutTimer = window.setTimeout(() => { timedOut = true; controller.abort(); }, 330_000 + Math.max(0, frames.length - 1) * 45_000);
     const started = performance.now();
     recordId.current ||= `local-${uid()}`;
     const id = recordId.current;
@@ -576,15 +650,8 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
         }
         const usable = results.filter((r) => (r.data as { screening?: InferenceResult["screening"] }).screening?.dr);
         if (!usable.length) throw lastError ?? new Error(t("invalidResponse"));
-        const answers: FrameAnswer[] = usable.map(({ data: d }) => {
-          const sc = (d as { screening?: InferenceResult["screening"] }).screening!;
-          return {
-            probabilities: { dr: sc.dr?.probability ?? 0, glaucoma: sc.glaucoma?.probability ?? 0, cataract: sc.cataract?.probability ?? 0 },
-            statuses: { dr: sc.dr?.status ?? "", glaucoma: sc.glaucoma?.status ?? "", cataract: sc.cataract?.status ?? "" },
-          };
-        });
-        const pick = representativeFrame(answers);
-        data = usable[pick.index].data;
+        const pick = mergeFrames(usable.map((item) => item.data as ModelResult & InferenceResult & { gradable?: boolean }));
+        data = pick.data;
         shownPreview = usable[pick.index].frame.preview;
         videoSummary = { frames: usable.length, agreement: pick.agreement };
       } else {
@@ -592,18 +659,20 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
       }
       const base: InferenceResult | undefined = data?.result ?? (data?.dr_grade || data?.glaucoma || data?.cataract ? data : undefined);
       const screening = (data as { screening?: InferenceResult["screening"] })?.screening;
-      const inference: InferenceResult | undefined = base && screening ? { ...base, screening: { dr: screening.dr, glaucoma: screening.glaucoma, cataract: screening.cataract } } : base;
+      const { gradable = true, quality_hint: hint } = data as { gradable?: boolean; quality_hint?: { retake_suggested?: boolean; message?: string } };
+      const photo = { gradable, retake: !gradable || Boolean(hint?.retake_suggested), message: hint?.message };
+      const inference: InferenceResult | undefined = base && screening ? { ...base, photo, screening: { dr: screening.dr, glaucoma: screening.glaucoma, cataract: screening.cataract } } : base;
       if (!inference) throw new Error(t("invalidResponse"));
       const latencyMs = Math.round(performance.now() - started);
       const highRisk = isHighRisk(inference);
       const probabilities = inference.dr_grade?.probabilities ?? [];
       const rawConfidence = inference.dr_grade?.confidence ?? (probabilities.length ? Math.max(...probabilities) : undefined);
       const now = new Date();
-      const name = form.name.trim() || "Unnamed patient";
+      const name = form.name.trim();
       const scan: Patient = {
         recordId: id,
         name,
-        id: form.id.trim() || `VE-${now.getTime().toString().slice(-5)}`,
+        id: form.id.trim(),
         date: now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
         time: now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         scannedAt: now.toISOString(),
@@ -613,6 +682,7 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
         initials: profileInitials(name),
         thumb: highRisk ? "fundus-amber" : "fundus-coral",
         source: "live",
+        consentAt: consentAt.current,
         age: form.age.trim(),
         notes: form.notes.trim(),
         image: shownPreview,
@@ -623,7 +693,7 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
         video: videoSummary,
       };
       if (run !== runNumber.current) return;
-      if (!saveScan(scan)) toast.warning(t("storageFull"));
+      if (!saveScan(scan, owner)) toast.warning(t("storageFull"), { duration: 20_000 });
       void removeDraft(id);
       recordId.current = "";
       if (answeredLocally) toast.info(t("answeredLocally"));
@@ -679,14 +749,16 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
   const handleFile = async (file?: File) => {
     if (fileInput.current) fileInput.current.value = "";
     if (!file) return;
+    const run = ++videoRun.current;
     if (isVideoFile(file)) {
       if (file.size > MAX_VIDEO_BYTES) { setScanError(t("videoTooLarge")); return; }
       setScanError("");
       setExtracting(0);
       try {
-        const result = await extractBestFrames(file, { onProgress: (share) => setExtracting(Math.round(share * 100)) });
+        const result = await extractBestFrames(file, { onProgress: (share) => { if (run === videoRun.current) setExtracting(Math.round(share * 100)); } });
         const best = result.frames[0];
         const check = await inspectImage(best.file);
+        if (run !== videoRun.current) return;
         setFileName(file.name);
         setFileUrl(URL.createObjectURL(best.file));
         setUploadedFile(best.file);
@@ -697,10 +769,11 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
       } catch (error) {
         setScanError(t(error instanceof Error && error.message === "noRetina" ? "videoNoRetina" : "videoUnreadable"));
       } finally {
-        setExtracting(null);
+        if (run === videoRun.current) setExtracting(null);
       }
       return;
     }
+    setExtracting(null);
     setVideoFrames(null);
     const invalid = validateImageFile(file);
     if (invalid) { setScanError(t(invalid === "tooLarge" ? "fileTooLarge" : "fileNotImage")); return; }
@@ -717,7 +790,28 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
   const onInput = (event: ChangeEvent<HTMLInputElement>) => void handleFile(event.target.files?.[0]);
   const forget = () => { runNumber.current++; abortRef.current?.abort(); if (recordId.current) void removeDraft(recordId.current); recordId.current = ""; };
   const cancelScan = () => { forget(); setScanning(false); setSlowHint(false); setFrameProgress(null); };
-  const restart = () => { forget(); setStep(1); setFileName(""); setFileUrl(""); setUploadedFile(null); setImageCheck(null); setVideoFrames(null); setPickedFrames([]); setSavedScan(null); setScanError(""); setForm({ name: "", age: "", id: "", notes: "" }); };
+  const checkPatient = () => {
+    const digits = form.id.replace(/\s/g, "");
+    if (!form.name.trim()) return t("needName");
+    if (Number(form.age) > 120) return t("needAge");
+    if (/^\d{9,}$/.test(digits) && digits.length !== 12) return t("needIin");
+    if (!consent) return t("needConsent");
+    return "";
+  };
+  const submitPatient = (event: React.FormEvent) => {
+    event.preventDefault();
+    const problem = checkPatient();
+    setFormError(problem);
+    if (problem) return;
+    consentAt.current = new Date().toISOString();
+    // The number is given once per patient, not once per photo: both eyes stay with one person.
+    if (!form.id.trim()) setForm({ ...form, id: `VE-${Date.now().toString().slice(-7)}` });
+    setStep(2);
+  };
+  const clearPhoto = () => { videoRun.current++; setExtracting(null); setFileName(""); setFileUrl(""); setUploadedFile(null); setImageCheck(null); setVideoFrames(null); setPickedFrames([]); setSavedScan(null); setScanError(""); };
+  /** Same patient again: the other eye, or a better photo of the same one. */
+  const again = (nextEye: "OS" | "OD") => { forget(); clearPhoto(); setEye(nextEye); setStep(2); };
+  const restart = () => { setEye(null); setConsent(false); setFormError(""); forget(); setStep(1); setFileName(""); setFileUrl(""); setUploadedFile(null); setImageCheck(null); setVideoFrames(null); setPickedFrames([]); setSavedScan(null); setScanError(""); setForm({ name: "", age: "", id: "", notes: "" }); };
   const qualityOk = !imageCheck?.issues.length;
   const openPicker = () => fileInput.current?.click();
 
@@ -733,13 +827,15 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
       {step === 1 && <section className="flow-card">
         <h2>{t("essentialsTitle")}</h2>
         <p className="lead">{t("newPatientHint")}</p>
-        <form className="form" onSubmit={(event) => { event.preventDefault(); setStep(2); }}>
+        <form className="form" onSubmit={submitPatient} noValidate>
           <label className="field"><span className="field__label">{t("patientName")}</span><input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Aigerim Sadykova" autoComplete="off" /></label>
           <div className="form__row">
             <label className="field field--age"><span className="field__label">{t("age")}</span><input inputMode="numeric" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value.replace(/[^\d]/g, "").slice(0, 3) })} placeholder={t("years")} /></label>
-            <label className="field"><span className="field__label">{t("patientId")}</span><input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="VE-00000" autoComplete="off" /></label>
+            <label className="field"><span className="field__label">{t("patientId")}</span><input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder={t("idAuto")} autoComplete="off" /></label>
           </div>
-          <label className="field"><span className="field__label">{t("symptoms")} <span className="field__opt">{t("optionalShort")}</span></span><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder={t("notePlaceholder")} rows={3} /></label>
+          <label className="field"><span className="field__label">{t("symptoms")} <span className="field__opt">{t("optionalShort")}</span></span><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder={t("notePlaceholder")} rows={3} maxLength={5000} /></label>
+          <label className="consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /><span>{t("consentText")}</span></label>
+          {formError && <p className="note note--error" role="alert"><AlertCircle size={18} />{formError}</p>}
           <div className="flow-actions"><button className="btn btn--primary btn--block" type="submit">{t("continueCapture")}<ChevronRight size={18} /></button></div>
         </form>
       </section>}
@@ -753,14 +849,14 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
             <button type="button" role="radio" aria-checked={eye === "OD"} className={eye === "OD" ? "is-active" : ""} onClick={() => setEye("OD")}>{t("rightEye")} <b>OD</b></button>
           </div>
         </div>
-        <div role="button" tabIndex={0} aria-label={t("uploadImage")} className={`dropzone${dragActive ? " is-dragging" : ""}`} onDragOver={(e) => { e.preventDefault(); setDragActive(true); }} onDragLeave={() => setDragActive(false)} onDrop={onDrop} onClick={openPicker} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); } }}>
+        {eye ? <><div role="button" tabIndex={0} aria-label={t("uploadImage")} className={`dropzone${dragActive ? " is-dragging" : ""}`} onDragOver={(e) => { e.preventDefault(); setDragActive(true); }} onDragLeave={() => setDragActive(false)} onDrop={onDrop} onClick={openPicker} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); } }}>
           <span className="dropzone__aperture"><ImageUp size={28} /></span>
           <strong>{extracting !== null ? <><Loader2 size={16} className="spin" /> {t("videoExtracting").replace("{value}", String(extracting))}</> : fileName || t("chooseFile")}</strong>
           <span>{fileName ? t("imageReady") : t("dropHere")}</span>
-        </div>
-        {scanError ? <p className="note note--error" role="alert"><AlertCircle size={18} />{scanError}</p> : <p className="note"><Info size={18} />{t("imageHint")}</p>}
+        </div></> : <p className="note note--warn"><Info size={18} />{t("needEye")}</p>}
+        {scanError ? <p className="note note--error" role="alert"><AlertCircle size={18} />{scanError}</p> : eye && <p className="note"><Info size={18} />{t("imageHint")}</p>}
         <div className="flow-actions">
-          <button className="btn btn--primary btn--block" onClick={() => fileName ? setStep(3) : openPicker()}>{fileName ? t("reviewImage") : t("uploadImage")}<Upload size={18} /></button>
+          <button className="btn btn--primary btn--block" disabled={!eye} onClick={() => fileName ? setStep(3) : openPicker()}>{fileName ? t("reviewImage") : t("uploadImage")}<Upload size={18} /></button>
           <button className="btn btn--ghost btn--block" onClick={() => setStep(1)}>{t("backPatient")}</button>
         </div>
       </section>}
@@ -792,7 +888,7 @@ function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: 
         </div>
       </section>}
 
-      {step === 4 && savedScan && <Results scan={savedScan} onRestart={restart} onOpenHistory={onOpenHistory} />}
+      {step === 4 && savedScan && <Results scan={savedScan} onRestart={restart} onAgain={again} onOpenHistory={onOpenHistory} />}
     </div>
   );
 }
@@ -802,30 +898,62 @@ function MetricsCard({ result, live }: { result: InferenceResult | null | undefi
   const analysis = interpret(result, t);
   return (
     <section className="panel metrics">
-      <div className="panel__head"><h3>{t("modelResults")}</h3><span className={`tag ${live ? "tag--live" : "tag--demo"}`}>{live ? t("modelTag") : t("demo")}</span></div>
+      <div className="panel__head"><h3>{t("modelResults")}</h3>{!live && <span className="tag tag--demo">{t("demo")}</span>}</div>
       <ul className="metrics__list">
         {analysis.metrics.map((metric) => (
           <li key={metric.key} className={metric.status === "positive" ? "is-positive" : metric.status === "uncertain" ? "is-uncertain" : ""}>
-            <div className="metrics__top"><span className={`cond-dot cond-dot--${metric.key}`} /><span className="metrics__name">{metric.label}</span><span className={`metrics__flag ${metric.status === "positive" ? "metrics__flag--pos" : metric.status === "uncertain" ? "metrics__flag--unc" : ""}`}>{metric.status === "positive" ? t("positiveShort") : metric.status === "uncertain" ? t("uncertainShort") : t("negativeShort")}</span><strong className="metrics__value">{metric.value}%</strong></div>
+            <div className="metrics__top"><span className={`cond-dot cond-dot--${metric.key}`} /><span className="metrics__name">{metric.label}</span><span className={`metrics__flag ${metric.status === "positive" ? "metrics__flag--pos" : metric.status === "uncertain" ? "metrics__flag--unc" : ""}`}>{metric.status === "positive" ? t("positiveShort") : metric.status === "uncertain" ? t("uncertainShort") : t("negativeShort")}</span><strong className="metrics__value" title={t("aiScore")}>{metric.value}<small>/100</small></strong></div>
             <div className="meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={metric.value} aria-label={metric.label}><span className={`fill fill--${metric.key}`} style={{ width: `${metric.value}%` }} /></div>
             {metric.key === "dr" && result?.dr_grade && <div className="grades">{analysis.drProbabilities.slice(0, 5).map((p, i) => <span key={i} className={i === result.dr_grade?.class ? "is-max" : ""}><small>{t("grade")} {i}</small>{Math.round(p * 100)}%</span>)}</div>}
           </li>
         ))}
       </ul>
-      {live && <details className="raw"><summary>{t("rawResponse")}</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>}
     </section>
   );
 }
 
-function Results({ scan, onRestart, onOpenHistory }: { scan: Patient; onRestart: () => void; onOpenHistory: () => void }) {
+/** The other eye of the same patient, photographed within a day of this one. */
+function otherEyeOf(scan: Patient, scans: Patient[]): Patient | undefined {
+  const at = Date.parse(scan.scannedAt || "");
+  return scans.find((item) => item.source === "live" && item.eye !== scan.eye && item.id === scan.id && item.name === scan.name && Math.abs(Date.parse(item.scannedAt || "") - at) < 86_400_000);
+}
+
+function PhotoWarning({ scan, onRetake }: { scan: Patient; onRetake?: () => void }) {
+  const { t } = useI18n();
+  const photo = scan.result?.photo;
+  if (!photo?.retake || !photo.gradable) return null; // an unreadable photo has its own verdict
+  return <div className="note note--warn photo-warning" role="alert"><TriangleAlert size={18} /><span>{t("photoWarning")}</span>{onRetake && <button className="btn btn--secondary btn--sm" onClick={onRetake}><RotateCcw size={15} />{t("retakePhoto")}</button>}</div>;
+}
+
+function Verdict({ scan }: { scan: Patient }) {
+  const { t } = useI18n();
+  const analysis = interpret(scan.result, t);
+  const level = analysis.level;
+  const Icon = level === "ok" ? CircleCheck : level === "risk" ? TriangleAlert : CircleHelp;
+  return (
+    <div className={`verdict verdict--${level === "ungradable" ? "check" : level}`} role="status">
+      <span className="verdict__icon"><Icon size={24} /></span>
+      <div><p className="verdict__kicker">{t("resultFor")}, {scan.eye === "OS" ? t("leftEye").toLowerCase() : t("rightEye").toLowerCase()}</p><h2>{analysis.statusTitle}</h2><p>{adviceLine(scan.result, scan.recommendations, t) ?? analysis.statusDetail}</p></div>
+    </div>
+  );
+}
+
+function Results({ scan, onRestart, onAgain, onOpenHistory }: { scan: Patient; onRestart: () => void; onAgain: (eye: "OS" | "OD") => void; onOpenHistory: () => void }) {
   const { language, t } = useI18n();
   const analysis = interpret(scan.result, t);
   const { exporting, exportReport } = useReportExport();
+  const secondEye = scan.eye === "OS" ? "OD" : "OS";
+  const other = otherEyeOf(scan, readSavedScans());
+  const eyeName = (eye: "OS" | "OD") => (eye === "OS" ? t("leftEye") : t("rightEye"));
+  const unreadable = analysis.level === "ungradable";
   return (
     <section className="results-section">
-      <div className={`verdict verdict--${analysis.highRisk ? "risk" : "ok"}`} role="status">
-        <span className="verdict__icon">{analysis.highRisk ? <TriangleAlert size={24} /> : <CircleCheck size={24} />}</span>
-        <div><p className="verdict__kicker">{t("resultFor")}, {scan.eye === "OS" ? t("leftEye").toLowerCase() : t("rightEye").toLowerCase()}</p><h2>{analysis.statusTitle}</h2><p>{scan.recommendations ? `${scan.recommendations.headline} — ${scan.recommendations.timeframe}.` : analysis.statusDetail}</p></div>
+      <PhotoWarning scan={scan} onRetake={() => onAgain(scan.eye)} />
+      <Verdict scan={scan} />
+      <div className={`both-eyes${other ? "" : " both-eyes--missing"}`}>
+        {other
+          ? <><Eye size={18} /><span><strong>{eyeName(other.eye)}:</strong> {interpret(other.result, t).statusTitle}{other.recommendations?.timeframe && levelOf(other) !== "ungradable" ? `, ${other.recommendations.timeframe}` : ""}. {t("worseEye")}</span></>
+          : <><Eye size={18} /><span>{t("oneEyeOnly")}</span><button className="btn btn--primary btn--sm" onClick={() => onAgain(secondEye)}>{t("secondEye").replace("{eye}", eyeName(secondEye).toLowerCase())}</button></>}
       </div>
       <div className="results-grid">
         <div className="results-main">
@@ -833,7 +961,7 @@ function Results({ scan, onRestart, onOpenHistory }: { scan: Patient; onRestart:
             <FundusThumb variant={scan.thumb} image={scan.image} />
             <div><strong>{scan.name}</strong><span className="patient-card__meta"><span>{scan.id}</span>{scan.age && <span>{t("ageYears").replace("{value}", scan.age)}</span>}<span>{scanWhen(scan, language, t)}</span>{scan.latencyMs && <span>{t("analysisTimeLabel").replace("{value}", (scan.latencyMs / 1000).toFixed(1))}</span>}</span></div>
           </div>
-          <MetricsCard result={scan.result} live />
+          {unreadable ? <button className="btn btn--primary btn--block" onClick={() => onAgain(scan.eye)}><RotateCcw size={18} />{t("retakePhoto")}</button> : <MetricsCard result={scan.result} live />}
           {scan.video && <div className="panel video-note"><strong>{t("videoResultTitle")}</strong><p>{t("videoResultNote").replaceAll("{n}", String(scan.video.frames)).replace("{dr}", String(scan.video.agreement.dr ?? "—")).replace("{gl}", String(scan.video.agreement.glaucoma ?? "—")).replace("{cat}", String(scan.video.agreement.cataract ?? "—"))}</p></div>}
           {scan.explanation && <ExplanationCard explanation={scan.explanation} image={scan.image} t={t} />}
         </div>
@@ -934,7 +1062,7 @@ function DataSection({ showDemo, onShowDemo }: { showDemo: boolean; onShowDemo: 
     if (!file) return;
     try {
       const before = readSavedScans();
-      const { scans, added } = mergeScans(before, parseBackup<Patient>(await file.text()).map((scan) => ({ ...scan, syncedAt: undefined, syncError: undefined })), scanKey);
+      const { scans, added } = mergeScans(before, parseBackup<Patient>(await file.text()).map((scan) => ({ ...scan, syncedAt: undefined, syncError: undefined, restored: true, source: scan.source, recordId: scan.recordId || `local-${uid()}`, scannedAt: scan.scannedAt || new Date().toISOString() })), scanKey);
       const complete = writeScans(scans);
       notifyHistory();
       toast.success(t("restored").replace("{n}", String(Math.min(added, Math.max(0, readSavedScans().length - before.length)))));
@@ -1046,7 +1174,7 @@ function Sheet({ label, onClose, children, className = "" }: { label: string; on
   );
 }
 
-function PatientDrawer({ patient, onClose }: { patient: Patient; onClose: () => void }) {
+function PatientDrawer({ patient, onClose, onAgain }: { patient: Patient; onClose: () => void; onAgain: (patient: Patient) => void }) {
   const { language, t } = useI18n();
   const { exporting, exportReport } = useReportExport();
   const [deleting, setDeleting] = useState(false);
@@ -1066,16 +1194,13 @@ function PatientDrawer({ patient, onClose }: { patient: Patient; onClose: () => 
         <div><h2>{patient.name}{patient.source === "demo" && <span className="tag tag--demo">{t("demo")}</span>}</h2><p className="sheet-patient__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span>{patient.age && <span>{t("ageYears").replace("{value}", patient.age)}</span>}{patient.doctor && <span>{patient.doctor}</span>}</p></div>
       </div>
       {patient.image && <img className="sheet-image" src={patient.image} alt={t("uploadedPreview")} />}
-      <div className={`verdict verdict--compact verdict--${high ? "risk" : "ok"}`}>
-        <span className="verdict__icon">{high ? <TriangleAlert size={20} /> : <CircleCheck size={20} />}</span>
-        <div><h3>{analysis.hasResult ? analysis.statusTitle : high ? t("highRiskFilter") : t("normalFilter")}</h3>{analysis.hasResult && <p>{patient.recommendations ? `${patient.recommendations.headline} — ${patient.recommendations.timeframe}.` : analysis.statusDetail}</p>}</div>
-      </div>
+      <PhotoWarning scan={patient} />
+      <Verdict scan={patient} />
       <dl className="facts">
         <div><dt>{t("eye")}</dt><dd>{patient.eye}, {patient.eye === "OS" ? t("left").toLowerCase() : t("right").toLowerCase()}</dd></div>
-        <div><dt>{t("confidence")}</dt><dd>{patient.score}</dd></div>
         <div><dt>{t("latency")}</dt><dd>{patient.latencyMs ? `${(patient.latencyMs / 1000).toFixed(1)} s` : "—"}</dd></div>
       </dl>
-      {analysis.hasResult ? <MetricsCard result={patient.result} live={patient.source === "live"} /> : <p className="note">{t("noDetailStored")}</p>}
+      {analysis.level === "ungradable" ? null : analysis.hasResult ? <MetricsCard result={patient.result} live={patient.source === "live"} /> : <p className="note">{t("noDetailStored")}</p>}
       {patient.explanation && <ExplanationCard explanation={patient.explanation} image={patient.image} t={t} />}
       {patient.notes && <section className="sheet-section"><h3>{t("notesLabel")}</h3><p className="prose">{patient.notes}</p></section>}
       {patient.recommendations
@@ -1083,6 +1208,7 @@ function PatientDrawer({ patient, onClose }: { patient: Patient; onClose: () => 
         : <section className={`panel rec rec--${high ? "risk" : "ok"}`}><h3>{t("recTitle")}</h3><strong>{high ? t("followup") : t("routine")}</strong><p>{high ? t("reviewContext") : t("routineDetail")}</p></section>}
       <div className="sheet-actions">
         <button className="btn btn--primary btn--block" onClick={() => void exportReport(patient)} disabled={exporting}>{exporting ? <Loader2 size={18} className="spin" /> : <Download size={18} />}{exporting ? t("exporting") : t("exportReport")}</button>
+        {patient.source === "live" && <button className="btn btn--secondary btn--block" onClick={() => onAgain(patient)}><Plus size={18} />{t("samePatient")}</button>}
         {patient.source === "live" && <button className="btn btn--ghost-danger btn--block" onClick={() => void remove()} disabled={deleting}><Trash2 size={17} />{t("deleteOne")}</button>}
       </div>
     </Sheet>
@@ -1242,7 +1368,7 @@ export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(() => activeProfile());
   const [language, setLanguage] = useState<Language>(() => { const saved = readSetting("veya_language"); return saved === "ru" || saved === "kk" || saved === "en" ? saved : "en"; });
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
-  const [analysis, setAnalysis] = useState<{ open: boolean; key: number; draft: Draft | null }>({ open: false, key: 0, draft: null });
+  const [analysis, setAnalysis] = useState<{ open: boolean; key: number; draft: Draft | null; start: Start | null }>({ open: false, key: 0, draft: null, start: null });
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const [drawerPatient, setDrawerPatient] = useState<Patient | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1255,7 +1381,7 @@ export default function Home() {
   const syncLock = useRef(false);
   const [, setProfileVersion] = useState(0);
   const [demo] = useState(demoPatients);
-  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : cloudTranslations[language][key] || reliabilityTranslations[language][key] || videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
+  const t = (key: string) => key === "profile" ? (language === "en" ? "Profile" : "Профиль") : reviewTranslations[language][key] || cloudTranslations[language][key] || reliabilityTranslations[language][key] || videoTranslations[language][key] || explainTranslations[language][key] || designTranslations[language][key] || uiTranslations[language][key] || clinicalTranslations[language][key] || resultTranslations[language][key] || workflowTranslations[language][key] || dashboardTranslations[language][key] || extraTranslations[language][key] || translations[language][key] || designTranslations.en[key] || uiTranslations.en[key] || clinicalTranslations.en[key] || resultTranslations.en[key] || workflowTranslations.en[key] || dashboardTranslations.en[key] || extraTranslations.en[key] || translations.en[key] || explainTranslations.en[key] || videoTranslations.en[key] || key;
 
   useEffect(() => { const refresh = () => { setSavedScans(readSavedScans()); setProfileVersion((v) => v + 1); }; refresh(); window.addEventListener("veya-history-updated", refresh); window.addEventListener("storage", refresh); return () => { window.removeEventListener("veya-history-updated", refresh); window.removeEventListener("storage", refresh); }; }, [profile?.id]);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
@@ -1278,11 +1404,11 @@ export default function Home() {
       try {
         await sendPending(readSavedScans(), (scan) => { if (!same()) throw new Error("account changed"); return uploadScan(scan); }, (recordId, change) => { if (same()) markScan(recordId, change); });
       } finally { if (same()) notifyHistory(); }
-      const { screenings } = await api<{ screenings: Patient[] }>("GET", "/screenings");
+      const screenings = await fetchScreenings<Patient>();
       if (same()) { setRemoteScans(screenings.map((scan) => ({ ...scan, source: "live", syncedAt: scan.scannedAt, partial: true }))); setCloud("ready"); }
     } catch (error) {
       if (!same()) return;
-      if (error instanceof ApiError && (error.status === 401 || error.code === "password_change_required")) { writeSetting(ACTIVE_PROFILE_KEY, null); setProfile(null); setRemoteScans(null); toast.warning(t("signInAgain")); }
+      if (error instanceof ApiError && (error.status === 401 || error.code === "password_change_required")) { forgetSynced(owner.id); writeSetting(ACTIVE_PROFILE_KEY, null); setProfile(null); setRemoteScans(null); toast.warning(t("signInAgain")); }
       else setCloud("unreachable");
     } finally { syncLock.current = false; setSyncing(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1300,6 +1426,31 @@ export default function Home() {
     return () => { window.clearInterval(timer); window.removeEventListener("online", again); window.removeEventListener("veya-deleted", removed); };
   }, [profile?.id, profile?.cloud, sync]);
 
+  useEffect(() => {
+    // Another tab signed out or signed in as someone else: this tab follows at once and never mixes two doctors.
+    const follow = (event: StorageEvent) => {
+      if (event.key !== ACTIVE_PROFILE_KEY && event.key !== null) return;
+      setRemoteScans(null); setDrawerPatient(null); setActiveTab("dashboard"); setProfile(activeProfile());
+    };
+    const finishLogout = () => { try { if (localStorage.getItem(LOGOUT_KEY) && !activeProfile()?.cloud) void closeSession(); } catch { /* no storage */ } };
+    finishLogout();
+    window.addEventListener("storage", follow);
+    window.addEventListener("online", finishLogout);
+    return () => { window.removeEventListener("storage", follow); window.removeEventListener("online", finishLogout); };
+  }, []);
+  useEffect(() => {
+    if (!profile) return;
+    wakeServer(readInferenceEndpoint());
+    const timer = window.setTimeout(() => void preloadReport().catch(() => undefined), 4000); // so a PDF can be made without internet too
+    return () => window.clearTimeout(timer);
+  }, [profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const samePatient = (scan: Patient) => {
+    if (analysisStatus === "running") { toast.info(t("analysisBusy")); return; }
+    setDrawerPatient(null);
+    setAnalysis((now) => ({ open: true, key: now.key + 1, draft: null, start: { form: { name: scan.name, age: scan.age || "", id: scan.id, notes: "" }, eye: null } }));
+    setActiveTab("analysis");
+  };
+
   const openScan = async (scan: Patient) => {
     if (!scan.partial) { setDrawerPatient(scan); return; }
     try { const { screening } = await api<{ screening: Patient }>("GET", `/screenings/${scan.recordId}`); setDrawerPatient({ ...screening, source: "live", syncedAt: scan.syncedAt }); }
@@ -1308,12 +1459,13 @@ export default function Home() {
   const signedIn = (user: CloudUser) => {
     if (user.mustChangePassword) { setTemporary(true); return; }
     setTemporary(false);
+    writeSetting(LOGOUT_KEY, null);
     setProfile(rememberCloudUser(user));
   };
 
   const go = useCallback((tab: TabKey) => {
     // A result that has been seen is closed on leaving; a running analysis and a half-filled form stay.
-    if (activeTab === "analysis" && tab !== "analysis" && analysisStatus === "done") setAnalysis((now) => ({ open: false, key: now.key + 1, draft: null }));
+    if (activeTab === "analysis" && tab !== "analysis" && analysisStatus === "done") setAnalysis((now) => ({ open: false, key: now.key + 1, draft: null, start: null }));
     else if (tab === "analysis") setAnalysis((now) => ({ ...now, open: true }));
     setActiveTab(tab);
   }, [activeTab, analysisStatus]);
@@ -1331,11 +1483,11 @@ export default function Home() {
     let alive = true;
     void findDraft(profile.id).then((draft) => {
       if (!alive || !draft) return;
-      setAnalysis((now) => (now.open ? now : { open: true, key: now.key + 1, draft }));
+      setAnalysis((now) => (now.open ? now : { open: true, key: now.key + 1, draft, start: null }));
       setActiveTab("analysis");
       toast.info(t("analysisResumed"));
     });
-    return () => { alive = false; setAnalysis((now) => ({ open: false, key: now.key + 1, draft: null })); setAnalysisStatus("idle"); }; // another account starts clean
+    return () => { alive = false; setAnalysis((now) => ({ open: false, key: now.key + 1, draft: null, start: null })); setAnalysisStatus("idle"); }; // another account starts clean
   }, [profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const history = useMemo(() => [...joinScans(savedScans, profile?.cloud ? remoteScans : null), ...(showDemo && !profile?.cloud ? demo : [])].sort((a, b) => (Date.parse(b.scannedAt || "") || 0) - (Date.parse(a.scannedAt || "") || 0)), [savedScans, remoteScans, profile?.cloud, showDemo, demo]);
@@ -1345,8 +1497,8 @@ export default function Home() {
     const leaving = activeProfile()?.id;
     if (activeProfile()?.cloud) {
       if (waiting && !window.confirm(t("logoutPending").replace("{n}", String(waiting)))) return;
-      writeScans(readSavedScans().filter((scan) => isPending(scan))); // the computer may be shared: leave only what is not saved yet
-      void api("POST", "/auth/logout").catch(() => undefined);
+      if (leaving) forgetSynced(leaving); // the computer may be shared
+      void closeSession();
       setRemoteScans(null);
     }
     if (leaving) void removeDrafts(leaving);
@@ -1378,14 +1530,14 @@ export default function Home() {
         <main className="main" id="main" tabIndex={-1}>
           {profile.cloud && (waiting > 0 || cloud === "unreachable") && <p className="sync" role="status">{syncing ? <Loader2 size={17} className="spin" /> : <TriangleAlert size={17} />}<span>{refused ? t("syncRefused") : waiting ? t("syncWaiting").replace("{n}", String(waiting)) : t("syncOffline")}</span><button className="link-btn" onClick={() => void sync()} disabled={syncing}>{t("syncNow")}</button></p>}
           {activeTab === "dashboard" && <Dashboard history={history} onStart={() => go("analysis")} onTab={go} onSelect={(patient) => void openScan(patient)} onHelp={() => setHelpOpen(true)} />}
-          {analysis.open && <div hidden={activeTab !== "analysis"}><Analysis key={analysis.key} active={activeTab === "analysis"} draft={analysis.draft} onStatus={setAnalysisStatus} onBack={() => go("dashboard")} onOpenHistory={() => go("history")} /></div>}
+          {analysis.open && <div hidden={activeTab !== "analysis"}><Analysis key={analysis.key} active={activeTab === "analysis"} draft={analysis.draft} start={analysis.start} onStatus={setAnalysisStatus} onBack={() => go("dashboard")} onOpenHistory={() => go("history")} /></div>}
           {activeTab === "history" && <HistoryScreen history={history} onSelect={(patient) => void openScan(patient)} />}
           {activeTab === "admin" && current?.role === "admin" && <AdminScreen language={language} userId={current.id} />}
           {activeTab === "settings" && current?.role === "admin" && <SettingsScreen onTab={go} onHelp={() => setHelpOpen(true)} onLogout={logout} />}
           {activeTab === "profile" && <ProfileScreen key={profile.id} onLogout={logout} showDemo={showDemo} onShowDemo={changeShowDemo} />}
         </main>
         <nav className="tabbar" aria-label={t("mainNav")}>{/* five buttons fit; an administrator opens the profile from the avatar above */}{items.filter((item) => items.length <= 5 || item.key !== "profile").map(navButton)}</nav>
-        {drawerPatient && <PatientDrawer patient={drawerPatient} onClose={closeDrawer} />}
+        {drawerPatient && <PatientDrawer patient={drawerPatient} onClose={closeDrawer} onAgain={samePatient} />}
         {helpOpen && <HelpSheet onClose={closeHelp} onStart={() => go("analysis")} />}
       </div>
     </LanguageContext.Provider>
