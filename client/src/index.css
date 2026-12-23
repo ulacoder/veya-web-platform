@@ -689,3 +689,18 @@ img, svg { display: block; }
 }
 
 .profile + .group, .page--narrow > .panel + .group { margin-top: 26px; }
+
+/* Unsure is not the same as ill: its own colour between "no signs" and "signs found". */
+.badge--check { color: var(--warn); background: var(--warn-bg); }
+.verdict--check { color: var(--warn); background: var(--warn-bg); box-shadow: inset 0 0 0 1px #ecd9ae; }
+.verdict--check h2 { color: #6b4304; }
+.metrics__value small { color: var(--ink-3); font-size: .65em; font-weight: 550; }
+.consent { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; font-size: 15px; }
+.consent input { flex: none; width: 22px; height: 22px; accent-color: var(--green); }
+.both-eyes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0; padding: 14px 16px; border-radius: var(--radius); background: #fff; font-size: 15px; }
+.both-eyes svg { flex: none; }
+.both-eyes span { flex: 1; min-width: 180px; }
+.photo-warning { flex-wrap: wrap; margin-bottom: 14px; }
+.photo-warning span { flex: 1; min-width: 200px; }
+.seg--eye { gap: 6px; }
+.seg--eye button:not(.is-active) { background: #fff; box-shadow: inset 0 0 0 1px var(--line); }

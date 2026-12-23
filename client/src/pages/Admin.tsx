@@ -21,6 +21,7 @@ const ACTIONS: Record<string, Record<Language, string>> = {
   "clinic.create": { ru: "Создана клиника", kk: "Клиника құрылды", en: "Clinic created" },
   "screening.save": { ru: "Сохранён скрининг", kk: "Скрининг сақталды", en: "Screening saved" },
   "screening.open": { ru: "Открыт скрининг", kk: "Скрининг ашылды", en: "Screening opened" },
+  "screening.restore": { ru: "Восстановлен скрининг", kk: "Скрининг қалпына келтірілді", en: "Screening restored" },
   "screening.delete": { ru: "Удалён скрининг", kk: "Скрининг жойылды", en: "Screening deleted" },
   "user.create": { ru: "Добавлен сотрудник", kk: "Қызметкер қосылды", en: "Staff added" },
   "user.disable": { ru: "Доступ отключён", kk: "Рұқсат өшірілді", en: "Access disabled" },

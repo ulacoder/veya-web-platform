@@ -12,7 +12,12 @@ export type InferenceResult = {
   // The API's own decision per disease (calibrated threshold + "doubt zone"). Stored with the scan so the
   // verdict, the probabilities and the recommendation always come from the same numbers.
   screening?: Partial<Record<"dr" | "glaucoma" | "cataract", ScreeningEntry>>;
+  // The AI's opinion of the photo itself. gradable = false: the retina cannot be read, so there is no result at all.
+  photo?: { gradable: boolean; retake: boolean; message?: string };
 };
+
+/** What the badge, the verdict and the report say. "check" = the AI is not sure, which is not the same as a finding. */
+export type Level = "risk" | "check" | "ok" | "ungradable";
 
 // Explanation and recommendations returned by the VEYA API (texts are already in the requested language).
 export type DiseaseKey = "dr" | "glaucoma" | "cataract";
@@ -40,7 +45,7 @@ export type Explanation = {
 
 export type Urgency = "routine" | "planned" | "soon" | "urgent" | "emergency";
 
-export type RecommendationBlock = { urgency: Urgency; timeframe: string; headline: string; actions: string[]; exams: string[] };
+export type RecommendationBlock = { days?: number; urgency: Urgency; timeframe: string; headline: string; actions: string[]; exams: string[] };
 
 export type Recommendations = {
   urgency: Urgency;
@@ -70,6 +75,7 @@ export type Metric = {
 
 export type Interpretation = {
   highRisk: boolean;
+  level: Level;
   statusTitle: string;
   statusDetail: string;
   detectedConditions: string[];
@@ -101,6 +107,12 @@ export function diseaseValue(result: InferenceResult | null | undefined, key: Di
     return pct(probs.slice(1).reduce((sum, p) => sum + p, 0));
   }
   return pct(result?.[key]?.probability ?? 0);
+}
+
+export function resultLevel(result?: InferenceResult | null): Level {
+  if (result?.photo?.gradable === false) return "ungradable";
+  const statuses = DISEASE_ORDER.map((k) => diseaseStatus(result, k));
+  return statuses.includes("positive") ? "risk" : statuses.includes("uncertain") ? "check" : "ok";
 }
 
 /** High risk = anything that needs an ophthalmologist: a positive finding OR an inconclusive one. */
@@ -149,13 +161,19 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
   }
   const unsure = DISEASE_ORDER.filter((k) => status[k] === "uncertain");
   if (unsure.length) {
-    const list = unsure.map((k) => `${label[k]} ${value[k]}%`).join(", ");
+    const list = unsure.map((k) => label[k]).join(", ");
     if (!detectedConditions.length) {
       statusTitle = t("uncertainTitle");
       statusDetail = t("uncertainDetail").replace("{list}", list);
     } else {
       statusDetail = `${statusDetail} ${t("uncertainDetail").replace("{list}", list)}`;
     }
+  }
+
+  const level = resultLevel(result);
+  if (level === "ungradable") {
+    statusTitle = t("ungradableTitle");
+    statusDetail = t("ungradableDetail");
   }
 
   const posNeg = (st: ScreeningStatus) => (st === "positive" ? t("positive") : st === "uncertain" ? t("uncertainShort") : t("negative"));
@@ -194,13 +212,23 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
 
   return {
     highRisk,
+    level,
     statusTitle,
     statusDetail,
     detectedConditions,
     metrics,
     drProbabilities,
-    recommendationTitle: highRisk ? t("referDilated") : t("routine"),
-    recommendationDetail: highRisk ? t("confirmFollowup") : t("routineDetail"),
+    recommendationTitle: level === "ungradable" ? t("retakePhoto") : highRisk ? t("referDilated") : t("routine"),
+    recommendationDetail: level === "ungradable" ? t("ungradableDetail") : highRisk ? t("confirmFollowup") : t("routineDetail"),
     hasResult: Boolean(result && (result.dr_grade || result.glaucoma || result.cataract)),
   };
+}
+
+/** The line under the verdict. With several findings each disease keeps its own deadline, the earliest first. */
+export function adviceLine(result: InferenceResult | null | undefined, advice: Recommendations | undefined, t: T): string | null {
+  if (!advice || resultLevel(result) === "ungradable") return null;
+  const names = { dr: t("drName"), glaucoma: t("glaucomaName"), cataract: t("cataractName") };
+  const parts = DISEASE_ORDER.filter((key) => advice.by_disease?.[key]).sort((a, b) => (advice.by_disease[a]!.days ?? 0) - (advice.by_disease[b]!.days ?? 0));
+  if (parts.length > 1) return `${t("seeDoctor")}: ${parts.map((key) => `${names[key].toLowerCase()} ${advice.by_disease[key]!.timeframe}`).join(", ")}.`;
+  return `${advice.headline}, ${advice.timeframe}.`;
 }

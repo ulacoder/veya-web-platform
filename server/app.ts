@@ -12,7 +12,16 @@ type Options = { pool: pg.Pool | null; signupCode?: string; aiUrl?: string; secu
 
 const COOKIE = "veya_session";
 const SESSION_DAYS = 7;
-const LIMITS = { minutes: 15, perEmail: 8, perIp: 40 };
+const LIMITS = { minutes: 15, perEmailAndIp: 8, perEmail: 60, perIp: 60 };
+const PAGE = 500;
+
+// The same list is in vercel.json for the files Vercel serves itself; tests/security-headers.test.ts keeps them equal.
+export const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' data: blob: https: http://127.0.0.1:8000; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  "Referrer-Policy": "same-origin",
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+};
 
 class HttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -25,7 +34,7 @@ const picture = z.string().regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9
 const screeningBody = z.object({
   name: text(200), id: text(100), eye: z.enum(["OD", "OS"]), risk: z.enum(["High risk", "Normal"]),
   scannedAt: z.iso.datetime(), date: z.string().max(40), time: z.string().max(40), score: z.string().max(10),
-  initials: z.string().max(10), thumb: z.string().regex(/^[a-z-]{1,40}$/), age: z.string().max(3).optional(), notes: z.string().max(5000).optional(),
+  initials: z.string().max(10), thumb: z.string().regex(/^[a-z-]{1,40}$/), age: z.string().max(3).optional(), notes: z.string().max(5000).optional(), consentAt: z.iso.datetime().optional(),
   latencyMs: z.number().nonnegative().optional(), video: z.record(z.string(), z.unknown()).optional(),
   result: z.record(z.string(), z.unknown()).nullish(), image: picture.optional(),
   explanation: z.record(z.string(), z.unknown()).optional(), recommendations: z.record(z.string(), z.unknown()).optional(),
@@ -44,6 +53,7 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", trustProxy ? 1 : false);
+  app.use((_req, res, next) => { res.set(SECURITY_HEADERS); next(); });
   const api = express.Router();
   app.use("/api", api);
 
@@ -121,12 +131,13 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
     const db = await database();
     if (!signupCode) throw new HttpError(403, "signup_closed");
     const body = parse(z.object({ code: z.string().max(200), hospital: text(200), name: text(200), email, password }), req.body);
-    await checkAttempts(db, body.email, req.ip);
-    if (!sameText(body.code, signupCode)) { await noteFailure(db, body.email, req.ip); throw new HttpError(403, "wrong_code"); }
+    await countAttempt(db, body.email, req.ip);
+    if (!sameText(body.code, signupCode)) throw new HttpError(403, "wrong_code");
     const hash = await hashPassword(body.password);
     const token = await transaction(db, async (tx) => {
       const clinic = (await tx.query("INSERT INTO veya.clinics (name) VALUES ($1) RETURNING id", [body.hospital])).rows[0];
       const user = (await tx.query("INSERT INTO veya.users (clinic_id, email, name, role, password_hash, last_login_at) VALUES ($1, $2, $3, 'admin', $4, now()) RETURNING id", [clinic.id, body.email, body.name, hash])).rows[0];
+      await forgetAttempts(tx, body.email, req.ip);
       await audit(tx, req, { id: user.id, clinicId: clinic.id }, "clinic.create", body.hospital);
       return startSession(tx, user.id);
     });
@@ -135,32 +146,32 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
     res.status(201).json({ user: publicUser(await currentUser(req)) });
   }));
 
-  const checkAttempts = async (db: Queryable, address: string, ip = "") => {
-    const { rows } = await db.query(
-      `SELECT count(*) FILTER (WHERE email = $1)::int AS "byEmail", count(*) FILTER (WHERE ip = $2)::int AS "byIp"
-       FROM veya.login_failures WHERE at > now() - make_interval(mins => $3)`, [address, ip, LIMITS.minutes]);
-    if (rows[0].byEmail >= LIMITS.perEmail || rows[0].byIp >= LIMITS.perIp) throw new HttpError(429, "too_many_attempts");
-  };
-  const noteFailure = async (db: Queryable, address: string, ip = "") => {
+  // The attempt is written down before the password is checked, so a hundred parallel guesses are all counted.
+  // The strict limit is per email AND address: a stranger's wrong guesses must not lock the doctor out.
+  const countAttempt = async (db: Queryable, address: string, ip = "") => {
     await db.query("DELETE FROM veya.login_failures WHERE at < now() - interval '1 day'");
     await db.query("INSERT INTO veya.login_failures (email, ip) VALUES ($1, $2)", [address, ip]);
+    const { rows } = await db.query(
+      `SELECT count(*) FILTER (WHERE email = $1 AND ip = $2)::int AS both, count(*) FILTER (WHERE email = $1)::int AS "byEmail", count(*) FILTER (WHERE ip = $2)::int AS "byIp"
+       FROM veya.login_failures WHERE at > now() - make_interval(mins => $3)`, [address, ip, LIMITS.minutes]);
+    if (rows[0].both > LIMITS.perEmailAndIp || rows[0].byEmail > LIMITS.perEmail || rows[0].byIp > LIMITS.perIp) throw new HttpError(429, "too_many_attempts");
   };
+  const forgetAttempts = (db: Queryable, address: string, ip = "") => db.query("DELETE FROM veya.login_failures WHERE email = $1 AND ip = $2", [address, ip]);
   let decoy: Promise<string> | null = null;
 
   api.post("/auth/login", route(async (req, res) => {
     const db = await database();
     const body = parse(z.object({ email, password: z.string().min(1).max(200) }), req.body);
-    await checkAttempts(db, body.email, req.ip);
+    await countAttempt(db, body.email, req.ip);
     const row = (await db.query("SELECT id, clinic_id, password_hash, active FROM veya.users WHERE email = $1", [body.email])).rows[0];
     // An unknown email takes as long as a wrong password, so nobody can find out who has an account.
     const matches = await verifyPassword(body.password, row?.password_hash ?? (await (decoy ??= hashPassword("decoy"))));
     if (!row || !matches || !row.active) {
-      await noteFailure(db, body.email, req.ip);
       if (row) await audit(db, req, { id: row.id, clinicId: row.clinic_id }, "login.failed");
       throw new HttpError(401, "wrong_credentials");
     }
     const token = await transaction(db, async (tx) => {
-      await tx.query("DELETE FROM veya.login_failures WHERE email = $1", [body.email]);
+      await forgetAttempts(tx, body.email, req.ip);
       await tx.query("UPDATE veya.users SET last_login_at = now() WHERE id = $1", [row.id]);
       await audit(tx, req, { id: row.id, clinicId: row.clinic_id }, "login");
       return startSession(tx, row.id);
@@ -188,12 +199,13 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
   api.post("/auth/password", route(async (req, res) => {
     const user = await currentUser(req, true);
     const body = parse(z.object({ current: z.string().max(200), next: password }), req.body);
-    await checkAttempts(pool!, user.email, req.ip);
+    await countAttempt(pool!, user.email, req.ip);
     const row = (await pool!.query("SELECT password_hash FROM veya.users WHERE id = $1", [user.id])).rows[0];
-    if (!(await verifyPassword(body.current, row.password_hash))) { await noteFailure(pool!, user.email, req.ip); throw new HttpError(403, "wrong_password"); }
+    if (!(await verifyPassword(body.current, row.password_hash))) throw new HttpError(403, "wrong_password");
     if (body.current === body.next) throw new HttpError(400, "same_password");
     const hash = await hashPassword(body.next);
     await transaction(pool!, async (tx) => {
+      await forgetAttempts(tx, user.email, req.ip);
       await tx.query("UPDATE veya.users SET password_hash = $2, must_change_password = false WHERE id = $1", [user.id, hash]);
       await tx.query("DELETE FROM veya.sessions WHERE user_id = $1 AND token_hash <> $2", [user.id, hashToken(readCookie(req)!)]);
       await audit(tx, req, user, "password.change");
@@ -208,11 +220,14 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
 
   api.get("/screenings", route(async (req, res) => {
     const user = await currentUser(req);
+    const [at, id] = req.query.before ? parse(z.string().max(200).regex(/^[^|]+\|[\w-]+$/), req.query.before).split("|") : [null, null];
     const { rows } = await pool!.query(
-      `SELECT s.record_id AS "recordId", s.summary, p.name, p.code AS id, u.name AS doctor FROM veya.screenings s
+      `SELECT s.record_id AS "recordId", s.summary, p.name, p.code AS id, u.name AS doctor, s.scanned_at AS at FROM veya.screenings s
        JOIN veya.patients p ON p.id = s.patient_id JOIN veya.users u ON u.id = s.user_id
-       WHERE ${visible} ORDER BY s.scanned_at DESC LIMIT 1000`, scope(user));
-    res.json({ screenings: rows.map(({ summary, ...row }) => ({ ...summary, ...row })) });
+       WHERE ${visible} AND ($3::timestamptz IS NULL OR (s.scanned_at, s.record_id) < ($3, $4))
+       ORDER BY s.scanned_at DESC, s.record_id DESC LIMIT ${PAGE}`, [...scope(user), at && parse(z.iso.datetime(), at), id]);
+    const last = rows.length === PAGE ? rows[PAGE - 1] : null;
+    res.json({ screenings: rows.map(({ summary, at: _at, ...row }) => ({ ...summary, ...row })), next: last && `${last.at.toISOString()}|${last.recordId}` });
   }));
 
   api.get("/screenings/:recordId", route(async (req, res) => {
@@ -245,6 +260,10 @@ export function createApp({ pool, signupCode, aiUrl, secureCookies = true, trust
       if (inserted.rowCount) { await audit(tx, req, user, "screening.save", recordId); return true; }
       const owner = (await tx.query("SELECT user_id FROM veya.screenings WHERE clinic_id = $1 AND record_id = $2", [user.clinicId, recordId])).rows[0];
       if (owner?.user_id !== user.id) throw new HttpError(409, "record_exists");
+      if (req.query.restore === "1") { // the doctor restores a backup: bring back what was deleted
+        const back = await tx.query("UPDATE veya.screenings SET deleted_at = NULL WHERE clinic_id = $1 AND record_id = $2 AND deleted_at IS NOT NULL", [user.clinicId, recordId]);
+        if (back.rowCount) await audit(tx, req, user, "screening.restore", recordId);
+      }
       return false;
     });
     res.status(created ? 201 : 200).json({ saved: true });

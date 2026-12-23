@@ -26,8 +26,8 @@ export async function cloudState(): Promise<CloudState> {
     const health = await api<{ service?: string; database?: string }>("GET", "/health", undefined, 10_000);
     return health.database === "ok" ? "ready" : "off";
   } catch (error) {
-    // 404 / a web page instead of JSON: this address has no server part, so the device profile is used.
-    return error instanceof ApiError && error.status !== 503 && error.status !== 500 ? "off" : "unreachable";
+    // Only 404 means "no server part here". A gateway error or a Wi-Fi login page must not switch the clinic login off.
+    return error instanceof ApiError && error.status === 404 ? "off" : "unreachable";
   }
 }
 
@@ -37,16 +37,19 @@ export const isPending = (scan: Syncable) => scan.source === "live" && Boolean(s
 /** Sends unsent screenings one by one. A refused record is marked and does not block the ones after it. */
 export async function sendPending<T extends Syncable>(scans: T[], send: (scan: T) => Promise<unknown>, mark: (recordId: string, change: Pick<Syncable, "syncedAt" | "syncError">) => void): Promise<number> {
   let sent = 0;
+  let failure: ApiError | null = null;
   for (const scan of scans.filter(isPending)) {
     try {
       await send(scan);
       mark(scan.recordId!, { syncedAt: new Date().toISOString(), syncError: undefined });
       sent++;
     } catch (error) {
-      if (!(error instanceof ApiError) || [401, 403, 429].includes(error.status) || error.status >= 500) throw error; // no connection or login: try all later
+      if (!(error instanceof ApiError) || [401, 403, 429, 502, 503, 504].includes(error.status)) throw error; // no connection or login: try all later
+      if (error.status >= 500) { failure = error; continue; } // this one record failed: the patients after it must not wait
       mark(scan.recordId!, { syncError: error.code });
     }
   }
+  if (failure) throw failure;
   return sent;
 }
 
@@ -57,4 +60,16 @@ export function joinScans<T extends { recordId?: string; syncedAt?: string }>(lo
   const onServer = new Set(remote.map((scan) => scan.recordId));
   // Sent earlier but no longer on the server: deleted on another device.
   return [...local.filter((scan) => !scan.syncedAt || onServer.has(scan.recordId)), ...remote.filter((scan) => !known.has(scan.recordId))];
+}
+
+/** The whole history, page by page. */
+export async function fetchScreenings<T>(): Promise<T[]> {
+  const all: T[] = [];
+  let next: string | null = "";
+  while (next !== null) {
+    const page: { screenings: T[]; next?: string | null } = await api("GET", `/screenings${next ? `?before=${encodeURIComponent(next)}` : ""}`);
+    all.push(...page.screenings);
+    next = page.next ?? null;
+  }
+  return all;
 }
