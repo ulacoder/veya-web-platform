@@ -1,7 +1,5 @@
 // Fundus video → the sharpest frames with the retina in view. Everything runs in the browser: the video is never
 // uploaded, only the chosen frames are sent to the AI one by one, and their answers are combined.
-import { DISEASE_ORDER, type DiseaseKey, type Explanation, type InferenceResult, type Recommendations } from "./clinical";
-
 
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
 
@@ -175,43 +173,4 @@ export function representativeFrame(answers: FrameAnswer[]) {
   });
   const agreement = Object.fromEntries(keys.map((k) => [k, answers.filter((a) => a.statuses[k] === answers[best].statuses[k]).length])) as Record<(typeof keys)[number], number>;
   return { index: best, median: med, agreement };
-}
-
-type FrameData = { result?: InferenceResult; explanation?: Explanation; recommendations?: Recommendations; screening?: InferenceResult["screening"]; gradable?: boolean };
-
-/** One report from several video frames. The most typical frame is shown, but a sign seen on ANY frame is never hidden:
- *  if the typical frame says "no" and another one does not, the disease becomes "check needed" with that frame's advice. */
-export function mergeFrames<T extends FrameData>(frames: T[]): { index: number; data: T; agreement: Record<DiseaseKey, number> } {
-  const readable = frames.map((data, index) => ({ data, index })).filter(({ data }) => data.gradable !== false);
-  const pool = readable.length ? readable : frames.map((data, index) => ({ data, index }));
-  const pick = representativeFrame(pool.map(({ data }) => ({
-    probabilities: { dr: data.screening?.dr?.probability ?? 0, glaucoma: data.screening?.glaucoma?.probability ?? 0, cataract: data.screening?.cataract?.probability ?? 0 },
-    statuses: { dr: data.screening?.dr?.status ?? "", glaucoma: data.screening?.glaucoma?.status ?? "", cataract: data.screening?.cataract?.status ?? "" },
-  })));
-  const chosen = pool[pick.index];
-  const merged: T = { ...chosen.data, screening: { ...chosen.data.screening } };
-  const added: DiseaseKey[] = [];
-  for (const key of DISEASE_ORDER) {
-    if (merged.screening?.[key]?.status !== "negative") continue;
-    const others = pool.map(({ data }) => data).filter((data) => data.screening?.[key] && data.screening[key]!.status !== "negative");
-    if (!others.length) continue;
-    const source = others.sort((a, b) => b.screening![key]!.probability - a.screening![key]!.probability)[0];
-    merged.screening![key] = { ...source.screening![key]!, status: "uncertain" };
-    added.push(key);
-    const advice = source.recommendations?.by_disease?.[key];
-    if (advice) {
-      const base = merged.recommendations ?? source.recommendations!;
-      const byDisease = { ...(merged.recommendations?.by_disease ?? {}), [key]: advice };
-      const first = Object.values(byDisease).sort((a, b) => (a.days ?? 30) - (b.days ?? 30))[0];
-      const label = first === advice ? source.recommendations!.urgency_label : base.urgency_label;
-      merged.recommendations = { ...base, by_disease: byDisease, urgency: first.urgency, urgency_label: label, timeframe: first.timeframe, headline: first.headline };
-    }
-    const finding = source.explanation?.findings.find((item) => item.disease === key);
-    if (finding && merged.explanation) merged.explanation = { ...merged.explanation, findings: [finding, ...merged.explanation.findings.filter((item) => item.disease !== key)] };
-  }
-  if (added.length && merged.explanation) {
-    const flagged = merged.explanation.findings.filter((item) => merged.screening?.[item.disease]?.status !== "negative");
-    merged.explanation = { ...merged.explanation, summary: `${flagged.map((item) => item.title).join("; ")}.` };
-  }
-  return { index: chosen.index, data: merged, agreement: pick.agreement };
 }

@@ -98,10 +98,10 @@ export function RecommendationCard({ rec, t }: { rec: Recommendations; t: T }) {
 
       {rec.general.length > 0 && <ul className="recx__general">{rec.general.map((a, i) => <li key={i}>{a}</li>)}</ul>}
 
-      {rec.red_flags.length > 0 && <div className="recx__flags">
+      <div className="recx__flags">
         <p><Siren size={15} />{rec.red_flags_title}</p>
         <ul>{rec.red_flags.map((a, i) => <li key={i}>{a}</li>)}</ul>
-      </div>}
+      </div>
     </section>
   );
 }
