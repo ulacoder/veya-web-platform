@@ -1,7 +1,8 @@
 // Client-side image helpers: validation, a lightweight quality check and a compact preview
 // that is small enough to keep in the scan history and embed into the PDF report.
 
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // of the original file; what is sent is much smaller, see shrinkForUpload
+export const MAX_UPLOAD_SIDE = 2048;
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"];
 
 export type ImageCheck = {
@@ -26,6 +27,33 @@ function loadImage(file: File): Promise<HTMLImageElement> {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("decode")); };
     img.src = url;
   });
+}
+
+/** Size of the photo that is sent to the AI: large phone photos are scaled down, small ones are never scaled up. */
+export function uploadSize(width: number, height: number, maxSide = MAX_UPLOAD_SIDE) {
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), shrink: scale < 1 };
+}
+
+/** A 12-50 MP phone photo is slow to upload and can run the small AI server out of memory, while the AI reads it at
+ *  about 512 px. The browser applies the EXIF rotation when it draws the image, so the copy is already upright. */
+export async function shrinkForUpload(file: File): Promise<File> {
+  try {
+    const img = await loadImage(file);
+    const size = uploadSize(img.naturalWidth, img.naturalHeight);
+    if (!size.shrink) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, size.width, size.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    return blob ? new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+  } catch {
+    return file; // the server can still read the original
+  }
 }
 
 export async function inspectImage(file: File, maxSide = 520): Promise<ImageCheck> {
