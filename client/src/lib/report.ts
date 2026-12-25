@@ -2,7 +2,7 @@
 // pdfmake (+ Roboto, which covers Latin, Russian and Kazakh Cyrillic) is loaded lazily on first export
 // so it does not weigh down the initial page load.
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
-import { DISEASE_ORDER, interpret, type Explanation, type InferenceResult, type Recommendations } from "./clinical";
+import { DISEASE_ORDER, interpret, scoreText, type Explanation, type InferenceResult, type Recommendations } from "./clinical";
 
 export type ReportLanguage = "en" | "ru" | "kk";
 
@@ -24,6 +24,7 @@ export type ReportScan = {
   latencyMs?: number;
   source?: "live" | "demo";
   recordId?: string;
+  retake?: boolean;
 };
 
 export type ReportClinician = { name?: string; hospital?: string; email?: string };
@@ -149,7 +150,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
       [s.age, scan.age || s.none],
       [s.eye, scan.eye === "OD" ? s.od : s.os],
       [s.scanDate, scannedAt],
-      [s.confidence, scan.score],
+      [s.confidence, scoreText(scan, t)],
       ...(scan.latencyMs ? [[s.latency, `${(scan.latencyMs / 1000).toFixed(1)} s`] as [string, string]] : []),
     ]),
     ...(scan.source === "demo" ? [{ text: s.demo, fontSize: 8, italics: true, color: C.muted, margin: [0, 4, 0, 0] } as Content] : []),
@@ -173,6 +174,7 @@ export function buildReportDefinition(scan: ReportScan, language: ReportLanguage
           { text: analysis.statusTitle, bold: true, fontSize: 12, color: C.ink, margin: [0, 5, 0, 2] } as Content,
           { text: scan.recommendations ? `${scan.recommendations.headline} — ${scan.recommendations.timeframe}.` : analysis.statusDetail, fontSize: 9, color: C.ink, lineHeight: 1.25 } as Content,
         ] : []),
+        ...(scan.retake ? [{ text: t("photoWarning"), fontSize: 9, color: C.amber, margin: [0, 4, 0, 0], lineHeight: 1.25 } as Content] : []),
       ],
       fillColor: highRisk ? C.redSoft : C.soft,
       margin: [10, 8, 10, 9],

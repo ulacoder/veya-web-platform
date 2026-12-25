@@ -1,6 +1,8 @@
 // Fundus video → the sharpest frames with the retina in view. Everything runs in the browser: the video is never
 // uploaded, only the chosen frames are sent to the AI one by one, and their answers are combined.
 
+import { DISEASE_ORDER, diseaseProbability, diseaseStatus, type Answer, type DiseaseKey, type Urgency } from "./clinical";
+
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
 
 export type VideoFrame = {
@@ -173,4 +175,53 @@ export function representativeFrame(answers: FrameAnswer[]) {
   });
   const agreement = Object.fromEntries(keys.map((k) => [k, answers.filter((a) => a.statuses[k] === answers[best].statuses[k]).length])) as Record<(typeof keys)[number], number>;
   return { index: best, median: med, agreement };
+}
+
+const SEVERITY = { negative: 0, uncertain: 1, positive: 2 };
+const URGENCY: Urgency[] = ["routine", "planned", "soon", "urgent", "emergency"];
+
+/** One report from several video frames. The most typical frame is shown, but a sign seen on ANY frame is never hidden:
+ *  if another frame saw more of a disease than the typical one, the disease becomes "check needed" with that frame's
+ *  numbers and advice. `raised` lists those diseases. */
+export function mergeFrames(frames: Answer[]): { index: number; answer: Answer; agreement: Record<DiseaseKey, number>; raised: DiseaseKey[] } {
+  const each = <V,>(read: (key: DiseaseKey) => V) => ({ dr: read("dr"), glaucoma: read("glaucoma"), cataract: read("cataract") });
+  const { index, agreement } = representativeFrame(frames.map(({ result }) => ({
+    probabilities: each((key) => diseaseProbability(result, key)),
+    statuses: each((key) => diseaseStatus(result, key)),
+  })));
+  const typical = frames[index];
+  const answer: Answer = { ...typical, result: { ...typical.result, screening: { ...typical.result.screening } } };
+  const raised: DiseaseKey[] = [];
+  for (const key of DISEASE_ORDER) {
+    const severity = ({ result }: Answer) => SEVERITY[diseaseStatus(result, key)];
+    const source = [...frames].sort((a, b) => severity(b) - severity(a) || diseaseProbability(b.result, key) - diseaseProbability(a.result, key))[0];
+    if (severity(source) <= severity(typical)) continue;
+    raised.push(key);
+    answer.result = { ...answer.result, [key]: source.result[key], ...(key === "dr" ? { dr_grade: source.result.dr_grade } : {}) };
+    answer.result.screening = { ...answer.result.screening, [key]: { ...source.result.screening?.[key], probability: diseaseProbability(source.result, key), status: "uncertain" } };
+
+    const advice = source.recommendations?.by_disease[key];
+    if (advice && source.recommendations) {
+      const base = answer.recommendations ?? source.recommendations;
+      const first = !Object.keys(base.by_disease).length || URGENCY.indexOf(advice.urgency) > URGENCY.indexOf(base.urgency);
+      answer.recommendations = {
+        ...base,
+        by_disease: { ...base.by_disease, [key]: advice },
+        ...(first ? { urgency: advice.urgency, urgency_label: source.recommendations.urgency_label, timeframe: advice.timeframe, headline: advice.headline } : {}),
+      };
+    } else {
+      answer.recommendations = undefined; // "come back in 12 months" from the clean frame would contradict the finding
+    }
+    const finding = source.explanation?.findings.find((item) => item.disease === key);
+    if (answer.explanation) {
+      const rest = answer.explanation.findings.filter((item) => item.disease !== key);
+      answer.explanation = { ...answer.explanation, findings: finding ? [{ ...finding, status: "uncertain" }, ...rest] : rest };
+    }
+  }
+  if (raised.length && answer.explanation) {
+    const titles = answer.explanation.findings.filter((item) => item.status !== "negative").map((item) => item.title);
+    // The clean frame's summary says that nothing was found, so it cannot stay.
+    answer.explanation = { ...answer.explanation, summary: titles.length ? `${titles.join("; ")}.` : "" };
+  }
+  return { index, answer, agreement, raised };
 }
