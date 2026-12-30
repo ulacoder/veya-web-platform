@@ -92,7 +92,7 @@ function reportNumber(scan: ReportScan) {
   return `VEYA-${ymd}-${tail}`;
 }
 
-export function reportFileName(scan: ReportScan) {
+function reportFileName(scan: ReportScan) {
   const safe = (scan.name || "patient").trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "_").slice(0, 40) || "patient";
   return `${reportNumber(scan)}_${safe}.pdf`;
 }

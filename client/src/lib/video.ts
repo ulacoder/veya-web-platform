@@ -161,10 +161,10 @@ export async function extractBestFrames(
   }
 }
 
-export type FrameAnswer = { probabilities: Record<"dr" | "glaucoma" | "cataract", number>; statuses: Record<"dr" | "glaucoma" | "cataract", string> };
+type FrameAnswer = { probabilities: Record<"dr" | "glaucoma" | "cataract", number>; statuses: Record<"dr" | "glaucoma" | "cataract", string> };
 
 /** Index of the frame whose answer is closest to the per-disease median of all frames (robust to one bad frame). */
-export function representativeFrame(answers: FrameAnswer[]) {
+function representativeFrame(answers: FrameAnswer[]) {
   const keys = ["dr", "glaucoma", "cataract"] as const;
   const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const med = Object.fromEntries(keys.map((k) => [k, median(answers.map((a) => a.probabilities[k]))])) as Record<(typeof keys)[number], number>;

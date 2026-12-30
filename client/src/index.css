@@ -50,10 +50,6 @@
   --tabbar-h: 68px;
   --appbar-h: 60px;
 
-  /* sonner toasts */
-  --popover: #ffffff;
-  --popover-foreground: var(--ink);
-  --border: var(--line);
 
   font-family: "Onest Variable", "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 16px;
@@ -274,6 +270,8 @@ img, svg { display: block; }
 .empty > svg { color: var(--ink-3); }
 .empty strong { color: var(--ink); font-size: 17px; font-weight: 650; }
 .empty .btn { margin-top: 10px; }
+.empty--page { justify-content: center; min-height: 100dvh; }
+.empty a.btn { text-decoration: none; }
 .empty__art { width: 76px; height: 76px; border-radius: 50%; opacity: .9; margin-bottom: 6px; }
 
 /* =========================================================================
