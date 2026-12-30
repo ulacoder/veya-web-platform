@@ -3,6 +3,7 @@ import { AlertCircle, ArrowLeft, Check, ChevronRight, FileText, ImageUp, Info, L
 import { toast } from "sonner";
 import { FundusArt } from "@/components/FundusArt";
 import { isHighRisk, readAnswer, scoreText, type Answer, type PhotoProblem } from "@/lib/clinical";
+import { isTouchDevice } from "@/hooks/useTyping";
 import { holdDraft, removeDraft, saveDraft, type Draft } from "@/lib/draft";
 import { readInferenceEndpoint, withLanguage } from "@/lib/endpoint";
 import { useI18n } from "@/lib/i18n";
@@ -295,7 +296,7 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
         <h2>{t("essentialsTitle")}</h2>
         <p className="lead">{t("newPatientHint")}</p>
         <form className="form" onSubmit={(event) => { event.preventDefault(); goTo(2); }}>
-          <label className="field"><span className="field__label">{t("patientName")}</span><input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Aigerim Sadykova" autoComplete="off" /></label>
+          <label className="field"><span className="field__label">{t("patientName")}</span><input autoFocus={!isTouchDevice()} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Aigerim Sadykova" autoComplete="off" /></label>
           <div className="form__row">
             <label className="field field--age"><span className="field__label">{t("age")}</span><input inputMode="numeric" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value.replace(/[^\d]/g, "").slice(0, 3) })} placeholder={t("years")} /></label>
             <label className="field"><span className="field__label">{t("patientId")}</span><input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="VE-00000" autoComplete="off" /></label>

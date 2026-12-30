@@ -545,6 +545,11 @@ img, svg { display: block; }
 @media (min-width: 720px) and (max-width: 1023px) {
   .flow-actions { position: sticky; z-index: 5; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 20px); background: var(--surface); box-shadow: 0 0 0 8px var(--surface); }
 }
+/* While the on-screen keyboard is open the page moves under the finger, so there is no menu to hit by accident. */
+.shell.is-typing .tabbar { display: none; }
+@media (max-width: 1023px) {
+  .shell.is-typing .flow-actions, .shell.is-typing .flow-actions .btn--primary { bottom: 12px; }
+}
 /* A phone on its side, or a browser that shrinks the page when the keyboard opens: the menu does not cover the form. */
 @media (max-width: 1023px) and (max-height: 480px) {
   .appbar { position: static; }

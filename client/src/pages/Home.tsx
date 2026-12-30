@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { LanguageSwitcher, LogoMark, Wordmark } from "@/components/Brand";
 import { HelpSheet } from "@/components/HelpSheet";
 import { PatientDrawer } from "@/components/PatientDrawer";
+import { useTyping } from "@/hooks/useTyping";
 import { findDraft, type Draft } from "@/lib/draft";
 import { LanguageContext, translate, type Language } from "@/lib/i18n";
 import { ACTIVE_PROFILE_KEY, activeProfile, profileInitials, type Profile } from "@/lib/profiles";
@@ -36,6 +37,8 @@ export default function Home() {
   const analysisStatus = useRef<AnalysisStatus>("idle");
   const reportStatus = useCallback((status: AnalysisStatus) => { analysisStatus.current = status; }, []);
   const [demo] = useState(demoPatients);
+  const typing = useTyping();
+  const pressedNav = useRef<TabKey | null>(null);
   const t = (key: string) => translate(language, key);
 
   useEffect(() => { const refresh = () => { setSavedScans(readSavedScans()); setProfileVersion((v) => v + 1); }; refresh(); window.addEventListener("veya-history-updated", refresh); window.addEventListener("storage", refresh); return () => { window.removeEventListener("veya-history-updated", refresh); window.removeEventListener("storage", refresh); }; }, [profile?.id]);
@@ -72,14 +75,21 @@ export default function Home() {
     setHelpOpen(false);
     openTab("analysis");
   };
+  /** A menu item opens only when the finger also came down on it, not when the page moved under a tap meant for something else. */
+  const pressNav = (tab: TabKey, event: MouseEvent) => {
+    const byPointer = event.detail > 0; // 0: the keyboard or a screen reader
+    const meant = !byPointer || pressedNav.current === tab;
+    pressedNav.current = null;
+    if (meant) openTab(tab);
+  };
   const current = activeProfile() || profile;
   const initials = profileInitials(current?.name || "Dr");
 
   if (!profile) return <LanguageContext.Provider value={{ language, setLanguage: changeLanguage, t }}><AuthScreen onAuthenticated={setProfile} /></LanguageContext.Provider>;
-  const navButton = (item: (typeof navItems)[number]) => { const Icon = item.icon; const active = activeTab === item.key; return <button key={item.key} data-nav={item.key} className={active ? "is-active" : ""} aria-current={active ? "page" : undefined} onClick={() => openTab(item.key)}><Icon size={21} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" /><span>{t(item.label)}</span></button>; };
+  const navButton = (item: (typeof navItems)[number]) => { const Icon = item.icon; const active = activeTab === item.key; return <button key={item.key} data-nav={item.key} className={active ? "is-active" : ""} aria-current={active ? "page" : undefined} onPointerDown={() => { pressedNav.current = item.key; }} onClick={(event) => pressNav(item.key, event)}><Icon size={21} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" /><span>{t(item.label)}</span></button>; };
   return (
     <LanguageContext.Provider value={{ language, setLanguage: changeLanguage, t }}>
-      <div className="shell">
+      <div className={`shell${typing ? " is-typing" : ""}`}>
         <a className="skip" href="#main">{t("skip")}</a>
         <aside className="sidebar">
           <div className="brand"><LogoMark /><div><strong><Wordmark /></strong><span>{t("ophthalmic")}</span></div></div>

@@ -74,3 +74,28 @@ it("the analysis survives a visit to the history", async () => {
   expect(await step()).toContain("Review");
   await expect.poll(step, { timeout: ANSWER_MS + 5000 }).toContain("Result");
 });
+
+it.each([0.1, 0.3, 0.5, 0.7, 0.9])("after typing, a tap on “Continue” at %f of its width opens the photo step, never another screen", async (share) => {
+  await open([390, 664]);
+  await page.locator('.form input').first().tap();
+  await page.keyboard.type("Aigerim");
+  expect(await page.locator(".tabbar").isVisible(), "no menu while typing").toBe(false);
+  await page.setViewportSize({ width: 390, height: 380 }); // the keyboard takes its part of the screen
+  const box = (await mainButton().boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width * share, box.y + box.height / 2);
+  await page.setViewportSize({ width: 390, height: 664 }); // and gives it back
+  expect(await step()).toContain("Image");
+  await page.locator(".tabbar").waitFor();
+  expect(await page.locator(".tabbar .is-active").getAttribute("data-nav")).toBe("analysis");
+});
+
+it("a tap that began on the page and ended on the menu opens nothing", async () => {
+  await open([390, 664]);
+  const opened = await page.evaluate(() => {
+    const settings = document.querySelector<HTMLElement>(".tabbar [data-nav=settings]")!;
+    document.querySelector(".flow-card")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    settings.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    return document.querySelector(".tabbar .is-active")!.getAttribute("data-nav");
+  });
+  expect(opened).toBe("analysis");
+});
