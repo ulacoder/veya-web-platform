@@ -28,7 +28,7 @@ async function open([width, height]: number[]) {
     localStorage.setItem("veya_active_profile", "doc");
   });
   const headers = { "access-control-allow-origin": "*" };
-  await context.route("**/health", (route) => route.fulfill({ headers, json: {} }));
+  await context.route("**/model", (route) => route.fulfill({ headers, json: {} }));
   await context.route("**/predict*", async (route) => { await new Promise((done) => setTimeout(done, ANSWER_MS)); await route.fulfill({ headers, json: response() }).catch(() => undefined); });
   page = await context.newPage();
   await page.goto("http://localhost:4199/");
