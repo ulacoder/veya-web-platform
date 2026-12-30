@@ -40,7 +40,8 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", () => undefined);
   vi.stubGlobal("confirm", () => true);
-  vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+  window.history.replaceState(null, "");
+  vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => init.method !== "POST" ? Promise.resolve(new Response("{}")) : new Promise((resolve, reject) => {
     answer = (body) => resolve(new Response(JSON.stringify(body), { status: 200 }));
     init.signal?.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")));
   })));
@@ -80,6 +81,59 @@ describe("a running analysis", () => {
     await reply(response());
     expect(saved()).toHaveLength(1);
     expect(localStorage.getItem("veya_scan_history_other")).toBeNull();
+  });
+});
+
+describe("moving between the steps and screens", () => {
+  const current = () => document.querySelector(".stepper .is-current")?.textContent;
+  const title = () => [...document.querySelectorAll("h1")].find((h) => !h.closest("[hidden]"))?.textContent;
+  const back = async () => { act(() => window.history.back()); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); }); };
+
+  it("continues to the photo and never to the settings, also after a double tap", async () => {
+    const openPicker = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
+    await click("Start new screening");
+    act(() => button("Continue").click());
+    act(() => button("Upload image").click()); // the second tap of the same double tap
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(current()).toContain("Image");
+    expect(title()).toBe("New screening");
+  });
+  it("a double tap on “Review image” does not start the analysis", async () => {
+    await click("Start new screening");
+    await click("Continue");
+    await choosePhoto();
+    await click("Back to capture");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 520)); });
+    act(() => button("Review image").click());
+    act(() => button("Run AI screening").click());
+    await settle();
+    expect(current()).toContain("Review");
+    expect(button("Run AI screening").disabled).toBe(false);
+  });
+  it("the arrow goes one step back and keeps the patient", async () => {
+    await click("Start new screening");
+    type(document.querySelector<HTMLInputElement>('input[placeholder="Aigerim Sadykova"]')!, "Asel Test");
+    await click("Continue");
+    act(() => document.querySelector<HTMLButtonElement>('.flow-head [aria-label="Back"]')!.click());
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="Aigerim Sadykova"]')!.value).toBe("Asel Test");
+  });
+  it("the browser's back button returns to the running analysis", async () => {
+    await startAnalysis();
+    await click("History");
+    expect(title()).toBe("History");
+    await back();
+    expect(title()).toBe("New screening");
+    expect(button("Analyzing").disabled).toBe(true);
+    await reply(response());
+    expect(saved()).toHaveLength(1);
+  });
+  it("the browser's back button closes a patient card and stays on the screen", async () => {
+    await click("History");
+    act(() => document.querySelector<HTMLButtonElement>(".patient-row")!.click());
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await back();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(title()).toBe("History");
   });
 });
 

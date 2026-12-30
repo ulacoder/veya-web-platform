@@ -64,3 +64,20 @@ export async function requestPrediction(url: string, file: File, options: Option
     }
   }
 }
+
+/** Is the AI server there? Any answer except a hosting error counts: an own server may not have a /health page. */
+export async function serverAnswers(endpoint: string, signal?: AbortSignal, timeoutMs = 90_000): Promise<boolean> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, timeoutMs); // a sleeping server needs about a minute
+  try {
+    const response = await fetch(new URL("/health", endpoint), { cache: "no-store", signal: controller.signal });
+    return response.status < 500;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
