@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { diseaseStatus, interpret, isHighRisk, leadingScore, readAnswer, scoreText, type Answer } from "@/lib/clinical";
 import { buildReportDefinition } from "@/lib/report";
-import { mergeFrames } from "@/lib/video";
+import { mergeFrames } from "@/lib/frames";
 import { response } from "./fixtures";
 
 const read = (raw: unknown) => readAnswer(raw) as Answer;

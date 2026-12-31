@@ -12,7 +12,8 @@ import { requestPrediction, ServerError, TimeoutError } from "@/lib/inference";
 import { activeProfile, profileInitials } from "@/lib/profiles";
 import { saveScan, type Patient } from "@/lib/scans";
 import { uid } from "@/lib/storage";
-import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, mergeFrames, type VideoFrame } from "@/lib/video";
+import { mergeFrames } from "@/lib/frames";
+import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, type VideoFrame } from "@/lib/video";
 import { Results } from "@/screens/Results";
 
 function Stepper({ step }: { step: number }) {
