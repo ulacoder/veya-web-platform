@@ -5,7 +5,7 @@ import { Choice, Field } from "@/components/Field";
 import { api } from "@/lib/api";
 import type { Device } from "@/lib/devices";
 import { errorText } from "@/lib/errors";
-import { localeFor, useI18n } from "@/lib/i18n";
+import { moment, useI18n } from "@/lib/i18n";
 import { useClinic, useSession, type Role } from "@/lib/session";
 
 type Member = { id: string; name: string; email: string; role: Role; active: boolean; lastLoginAt: string | null; screenings: number };
@@ -44,7 +44,7 @@ export function ClinicScreen() {
     try { await work(); setForm(null); await load(); } catch (error) { toast.error(errorText(error, t)); } finally { setBusy(false); }
   };
   const submit = (event: FormEvent, work: () => Promise<unknown>) => { event.preventDefault(); void run(work); };
-  const day = (value: string) => new Date(value).toLocaleString(localeFor(language), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const day = (value: string) => moment(value, language);
   const showLink = (kind: "invite" | "reset", email: string, token: string) => setLink({ address: `${window.location.origin}/${kind}#${token}`, text: t(`${kind}Link`).replace("{email}", email) });
 
   const createInvite = async () => {

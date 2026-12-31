@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import type { Finding, Review, SavedReview } from "@/lib/clinicScans";
 import { DISEASE_ORDER } from "@/lib/clinical";
 import { errorText } from "@/lib/errors";
-import { localeFor, useI18n } from "@/lib/i18n";
+import { moment, useI18n } from "@/lib/i18n";
 import { isMedic, useSession } from "@/lib/session";
 
 const NAMES = { dr: "drName", glaucoma: "glaucomaName", cataract: "cataractName" } as const;
@@ -40,7 +40,7 @@ export function ReviewCard({ screeningId, reviews, onSaved }: { screeningId: str
       <p className="panel__hint">{t("reviewCardHelp")}</p>
       {reviews.map((review) => (
         <div className="review__saved" key={review.id}>
-          <strong>{review.reviewer}</strong><span>{new Date(review.at).toLocaleString(localeFor(language), { dateStyle: "medium", timeStyle: "short" })}, {t(`basis_${review.basis}`).toLowerCase()}</span>
+          <strong>{review.reviewer}</strong><span>{moment(review.at, language)}, {t(`basis_${review.basis}`).toLowerCase()}</span>
           <p>{DISEASE_ORDER.map((key) => `${t(NAMES[key])}: ${t(review[key]).toLowerCase()}${key === "dr" && review.drGrade ? ` (${t("grade").toLowerCase()} ${review.drGrade})` : ""}`).join("; ")}{!review.photoOk && `; ${t("photoUsable").toLowerCase()} ${t("no").toLowerCase()}`}</p>
           {review.comment && <p>{review.comment}</p>}
         </div>

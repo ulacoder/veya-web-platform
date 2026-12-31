@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { LanguageContext, translate, type Language } from "@/lib/i18n";
 import { readWaiting } from "@/lib/outbox";
@@ -56,7 +57,7 @@ export default function Home() {
   };
 
   const words = useMemo(() => ({ language, setLanguage: (next: Language) => { setLanguage(next); writeSetting("veya_language", next); }, t }), [language, t]);
-  if (!ready) return null;
+  if (!ready) return <main className="empty empty--page" aria-busy="true"><Loader2 size={28} className="spin" /></main>;
   return (
     <LanguageContext.Provider value={words}>
       {session

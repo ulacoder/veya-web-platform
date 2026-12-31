@@ -13,3 +13,6 @@ export const LanguageContext = createContext<{ language: Language; setLanguage: 
 export const useI18n = () => useContext(LanguageContext);
 
 export function localeFor(language: Language) { return language === "ru" ? "ru-RU" : language === "kk" ? "kk-KZ" : "en-US"; }
+
+/** Date and time in digits: many browsers do not know the Kazakh names of months. */
+export const moment = (value: string, language: Language) => new Date(value).toLocaleString(language === "en" ? "en-GB" : "ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
