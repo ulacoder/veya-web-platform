@@ -2,6 +2,7 @@
   "include": [
     "client/src/**/*",
     "server/**/*",
+    "api/**/*",
     "tests/**/*",
     "*.config.ts"
   ],
