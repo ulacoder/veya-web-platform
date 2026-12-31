@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { accountRoutes } from "./accounts.js";
+import { createAiClient } from "./ai.js";
 import { clinicRoutes } from "./clinic.js";
 import type { Config } from "./config.js";
 import { rowSecurityWorks } from "./db.js";
@@ -69,6 +70,8 @@ export function createApp(config: Config, nudge: Nudge = () => undefined) {
     };
     api.use((_req, _res, next) => { ready().then(() => next(), next); });
     api.use((req, res, next) => (req.path === "/screenings/import" ? next() : express.json({ limit: "64kb" })(req, res, next)));
+    const ai = createAiClient(config.aiUrl);
+    api.get("/ai", route(async (req, res) => { await sessions.person(req); res.json({ ready: await ai.isReady() }); }));
     api.use(accountRoutes(config, pool, sessions), clinicRoutes(config, pool, sessions), patientRoutes(pool, sessions), screeningRoutes(pool, images, sessions, nudge));
   }
 

@@ -25,6 +25,8 @@ export function createAiClient(url: string, timeoutMs = 180_000) {
   }
 
   return {
+    /** Also wakes a sleeping AI server up before the first photo of the day. */
+    isReady: () => modelCard().then(() => true, () => false),
     async analyse(photo: Buffer, type: string, language: string): Promise<{ raw: Record<string, unknown>; model: string; durationMs: number } & Card> {
       const { version, thresholds } = await modelCard();
       const form = new FormData();

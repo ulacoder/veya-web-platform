@@ -11,8 +11,8 @@ createRoot(document.getElementById("root")!).render(
   <>
     <ErrorBoundary>
       <Toaster theme="light" position="top-center" offset={16} style={{ "--normal-bg": "var(--surface)", "--normal-text": "var(--ink)", "--normal-border": "var(--line)" } as React.CSSProperties} />
-      {window.location.pathname === "/" ? <Home /> : <NotFound />}
+      {["/", "/invite", "/reset"].includes(window.location.pathname) ? <Home /> : <NotFound />}
     </ErrorBoundary>
-    <Analytics />
+    {window.location.hostname.endsWith(".vercel.app") && <Analytics />}
   </>
 );

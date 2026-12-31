@@ -1,18 +1,26 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { AlertCircle, ArrowLeft, Check, ChevronRight, FileText, ImageUp, Info, Loader2, RotateCcw, ScanEye, ShieldCheck, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
+import { AlertCircle, ArrowLeft, Check, ChevronRight, CloudOff, FileText, ImageUp, Info, Loader2, Plus, RotateCcw, ScanEye, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { FundusArt } from "@/components/FundusArt";
-import { isHighRisk, readAnswer, scoreText, type Answer, type PhotoProblem } from "@/lib/clinical";
+import { usePatientSearch, type FoundPatient } from "@/hooks/usePatientSearch";
 import { isTouchDevice } from "@/hooks/useTyping";
+import { api } from "@/lib/api";
+import { watchScreening, type Progress } from "@/lib/clinicAnalysis";
+import { isHighRisk, readAnswer, scoreText, type Answer, type PhotoProblem } from "@/lib/clinical";
+import { fromServer } from "@/lib/clinicScans";
+import { readDevice } from "@/lib/devices";
 import { holdDraft, removeDraft, saveDraft, type Draft } from "@/lib/draft";
 import { readInferenceEndpoint, withLanguage } from "@/lib/endpoint";
+import { errorText } from "@/lib/errors";
+import { mergeFrames } from "@/lib/frames";
 import { useI18n } from "@/lib/i18n";
 import { inspectImage, shrinkForUpload, validateImageFile, type ImageCheck } from "@/lib/image";
 import { requestPrediction, ServerError, TimeoutError } from "@/lib/inference";
-import { activeProfile, profileInitials } from "@/lib/profiles";
-import { saveScan, type Patient } from "@/lib/scans";
+import { putWaiting, removeWaiting } from "@/lib/outbox";
+import { profileInitials } from "@/lib/profiles";
+import { notifyHistory, saveScan, type Patient } from "@/lib/scans";
+import { useSession } from "@/lib/session";
 import { uid } from "@/lib/storage";
-import { mergeFrames } from "@/lib/frames";
 import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, type VideoFrame } from "@/lib/video";
 import { Results } from "@/screens/Results";
 
@@ -30,11 +38,18 @@ function Stepper({ step }: { step: number }) {
   );
 }
 
+const EMPTY_FORM = { name: "", age: "", id: "", notes: "" };
+const hasIin = (...values: string[]) => values.some((value) => /(?<!\d)\d{12}(?!\d)/.test(value));
+
 export type AnalysisStatus = "idle" | "busy" | "attention" | "done"; // "attention": failed, unreadable or not saved
+
+const patientLabel = ({ name, number }: FoundPatient) => `${name}, ${number}`;
 
 /** Stays mounted while the user looks at other screens: unmounting it would cancel the request to the AI. */
 export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { active: boolean; draft: Draft | null; onStatus: (status: AnalysisStatus) => void; onBack: () => void; onOpenHistory: () => void }) {
   const { language, t } = useI18n();
+  const { session } = useSession();
+  const clinic = session.mode === "clinic" ? session : null;
   const [step, setStep] = useState(1);
   const [eye, setEye] = useState<"OS" | "OD">("OS");
   const [dragActive, setDragActive] = useState(false);
@@ -54,7 +69,10 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
   const [unreadable, setUnreadable] = useState(false);
   const [savedScan, setSavedScan] = useState<Patient | null>(null);
   const [unsaved, setUnsaved] = useState(false);
-  const [form, setForm] = useState({ name: "", age: "", id: "", notes: "" });
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [patientId, setPatientId] = useState(""); // of a patient the clinic already knows
+  const [formError, setFormError] = useState("");
+  const [progress, setProgress] = useState<Progress | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -66,10 +84,12 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
   const activeRef = useRef(active);
   activeRef.current = active;
   const recordId = useRef(draft?.recordId ?? "");
+  const failedId = useRef(""); // a screening the AI gave no answer to: the photo is on the server already
   const fileRun = useRef(0); // a photo chosen while a video is still being read must not be replaced by that video
   const unsavedRef = useRef<{ scan: Patient; owner: string } | null>(null);
 
-  const status: AnalysisStatus = scanning ? "busy" : step === 4 ? (unsaved ? "attention" : "done") : step === 3 && scanError ? "attention" : "idle";
+  // In a clinic the server goes on by itself, so nothing is lost when the next patient comes.
+  const status: AnalysisStatus = clinic ? "idle" : scanning ? "busy" : step === 4 ? (unsaved ? "attention" : "done") : step === 3 && scanError ? "attention" : "idle";
   useEffect(() => { onStatus(status); }, [status, onStatus]);
   useEffect(() => () => abortRef.current?.abort(), []);
   // A screening that did not fit into the storage is saved as soon as the user frees some space.
@@ -89,9 +109,50 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
   useEffect(() => () => { if (fileUrl) URL.revokeObjectURL(fileUrl); }, [fileUrl]);
   useEffect(() => { if (activeRef.current) window.scrollTo({ top: 0 }); }, [step]);
 
-  const beginScan = async () => {
-    const file = uploadedFile; const check = imageCheck; const owner = activeProfile()?.id;
-    if (!file || !owner || scanning) return;
+  const beginInClinic = async () => {
+    if (!clinic || !uploadedFile || !imageCheck || scanning) return;
+    const frames = (videoFrames?.frames ?? []).filter((frame) => pickedFrames.includes(frame.time));
+    const id = failedId.current || uid();
+    const name = form.name.trim() || t("unnamedPatient");
+    const number = form.id.trim();
+    setScanning(true);
+    setScanError("");
+    setUnreadable(false);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    recordId.current = id;
+    try {
+      if (failedId.current) await api("POST", `/screenings/${id}/analyse`);
+      else await putWaiting({
+        id, userId: clinic.id, clinicId: clinic.clinicId,
+        body: { patient: { id: patientId || uid(), name, number: number || undefined }, eye, age: form.age && Number(form.age) <= 130 ? Number(form.age) : undefined, notes: form.notes.trim(), language, takenAt: new Date().toISOString(), consent: true, deviceId: readDevice(clinic.clinicId) },
+        photos: frames.length ? frames : [{ file: uploadedFile, preview: imageCheck.preview }],
+      });
+      notifyHistory();
+      const answer = await watchScreening(id, clinic, controller.signal, setProgress);
+      recordId.current = "";
+      failedId.current = answer.status === "failed" ? id : "";
+      notifyHistory();
+      setPatientId(answer.patient.id);
+      if (number && answer.patient.number !== number) toast.warning(t("numberTaken").replace("{old}", number).replace("{name}", name).replace("{number}", answer.patient.number), { duration: 20_000 });
+      if (answer.status === "unreadable") { setUnreadable(true); setScanError(`${t(`unreadable_${answer.problem ?? "other"}`)} ${t("retakeAdvice")}`); return; }
+      if (answer.status === "failed") { setScanError(t("failedHelp")); return; }
+      if (!activeRef.current) toast.success(`${name}: ${t("savedToHistory")}`);
+      setSavedScan(fromServer(answer));
+      setStep(4);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      recordId.current = "";
+      void removeWaiting(id).then(notifyHistory); // the server refused it; the photo is still on this screen
+      setScanError(errorText(error, t));
+    } finally {
+      if (abortRef.current === controller) { abortRef.current = null; setScanning(false); setProgress(null); }
+    }
+  };
+
+  const beginInBrowser = async () => {
+    const file = uploadedFile; const check = imageCheck; const owner = session.id;
+    if (!file || scanning) return;
     setScanning(true);
     setScanError("");
     setUnreadable(false);
@@ -209,6 +270,8 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
     }
   };
 
+  const beginScan = clinic ? beginInClinic : beginInBrowser;
+
   // Continue the analysis that a page reload interrupted.
   const [resume, setResume] = useState(false);
   useEffect(() => {
@@ -229,6 +292,7 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
     if (fileInput.current) fileInput.current.value = "";
     if (!file) return;
     const run = ++fileRun.current;
+    failedId.current = "";
     movedAt.current = -Infinity;
     if (isVideoFile(file)) {
       if (file.size > MAX_VIDEO_BYTES) { setScanError(t("videoTooLarge")); return; }
@@ -273,12 +337,32 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
   const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragActive(false); void handleFile(event.dataTransfer.files?.[0]); };
   const onInput = (event: ChangeEvent<HTMLInputElement>) => void handleFile(event.target.files?.[0]);
   const forgetRun = () => { abortRef.current?.abort(); if (recordId.current) void removeDraft(recordId.current); recordId.current = ""; };
-  const cancelScan = forgetRun;
-  const clearPhoto = () => { fileRun.current++; forgetRun(); if (unsavedRef.current?.scan.recordId) void removeDraft(unsavedRef.current.scan.recordId); unsavedRef.current = null; setUnsaved(false); setExtracting(null); setFileName(""); setFileUrl(""); setUploadedFile(null); setImageCheck(null); setVideoFrames(null); setPickedFrames([]); setSavedScan(null); setScanError(""); setUnreadable(false); };
+  /** In a clinic the photo is already on its way: cancelling takes the screening back from the device and the server. */
+  const cancelScan = () => {
+    const id = recordId.current;
+    forgetRun();
+    if (!clinic || !id) return;
+    setScanning(false);
+    setProgress(null);
+    void removeWaiting(id).then(() => api("DELETE", `/screenings/${id}`)).catch(() => undefined).then(notifyHistory);
+  };
+  const clearPhoto = () => { fileRun.current++; failedId.current = ""; forgetRun(); if (unsavedRef.current?.scan.recordId) void removeDraft(unsavedRef.current.scan.recordId); unsavedRef.current = null; setUnsaved(false); setExtracting(null); setFileName(""); setFileUrl(""); setUploadedFile(null); setImageCheck(null); setVideoFrames(null); setPickedFrames([]); setSavedScan(null); setScanError(""); setUnreadable(false); };
   const mayLeaveResult = () => !unsaved || window.confirm(t("notSavedConfirm"));
-  const restart = () => { if (!mayLeaveResult()) return; clearPhoto(); setStep(1); setForm({ name: "", age: "", id: "", notes: "" }); };
+  const restart = () => { if (!mayLeaveResult()) return; clearPhoto(); setStep(1); setForm(EMPTY_FORM); setPatientId(""); };
   /** The other eye of the same patient: the same name, age, notes and number, also when the number was given automatically. */
-  const secondEye = () => { if (!savedScan || !mayLeaveResult()) return; const { id, eye: done } = savedScan; clearPhoto(); setForm((now) => ({ ...now, id })); setEye(done === "OS" ? "OD" : "OS"); setStep(2); };
+  const secondEye = () => { if (!savedScan || !mayLeaveResult()) return; const { id, eye: done } = savedScan; clearPhoto(); setPatientId(savedScan.patientId ?? ""); setForm((now) => ({ ...now, id })); setEye(done === "OS" ? "OD" : "OS"); setStep(2); };
+  const found = usePatientSearch(clinic && !patientId ? form.name : "");
+  const nameTyped = (value: string) => {
+    const known = found.find((patient) => patientLabel(patient) === value);
+    if (known) { setPatientId(known.id); setForm((now) => ({ ...now, name: known.name, id: known.number, age: known.age === null ? now.age : String(known.age) })); }
+    else { setPatientId(""); setForm((now) => ({ ...now, name: value })); }
+  };
+  const submitPatient = (event: FormEvent) => {
+    event.preventDefault();
+    if (hasIin(form.name, form.id, form.notes)) { setFormError(t("err_iin_not_allowed")); return; }
+    setFormError("");
+    goTo(2);
+  };
   const qualityOk = !imageCheck?.issues.length && !unreadable;
   const openPicker = () => fileInput.current?.click();
   /** The arrow goes one step back. During an analysis and from the result it leaves the screen; nothing is lost. */
@@ -296,13 +380,18 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
       {step === 1 && <section className="flow-card">
         <h2>{t("essentialsTitle")}</h2>
         <p className="lead">{t("newPatientHint")}</p>
-        <form className="form" onSubmit={(event) => { event.preventDefault(); goTo(2); }}>
-          <label className="field"><span className="field__label">{t("patientName")}</span><input autoFocus={!isTouchDevice()} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Aigerim Sadykova" autoComplete="off" /></label>
+        {clinic && !clinic.realPatients && <p className="note note--warn"><AlertCircle size={18} />{t("testPatientsOnly")}</p>}
+        <form className="form" onSubmit={submitPatient}>
+          <label className="field"><span className="field__label">{t("patientName")}</span><input autoFocus={!isTouchDevice()} value={form.name} onChange={(e) => nameTyped(e.target.value)} placeholder="Aigerim Sadykova" autoComplete="off" list="known-patients" /></label>
+          <datalist id="known-patients">{found.map((patient) => <option key={patient.id} value={patientLabel(patient)} />)}</datalist>
           <div className="form__row">
             <label className="field field--age"><span className="field__label">{t("age")}</span><input inputMode="numeric" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value.replace(/[^\d]/g, "").slice(0, 3) })} placeholder={t("years")} /></label>
-            <label className="field"><span className="field__label">{t("patientId")}</span><input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="VE-00000" autoComplete="off" /></label>
+            <label className="field"><span className="field__label">{t("patientId")}</span><input value={form.id} onChange={(e) => { setPatientId(""); setForm({ ...form, id: e.target.value }); }} placeholder="VE-00000" autoComplete="off" /></label>
           </div>
+          {clinic && <p className="field__help">{t("numberHelp")}</p>}
           <label className="field"><span className="field__label">{t("symptoms")} <span className="field__opt">{t("optionalShort")}</span></span><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder={t("notePlaceholder")} rows={3} /></label>
+          {clinic && <label className="agree"><input type="checkbox" required /><span>{t("consent")}</span></label>}
+          {formError && <p className="note note--error" role="alert"><AlertCircle size={18} />{formError}</p>}
           <div className="flow-actions"><button className="btn btn--primary btn--block" type="submit">{t("continueCapture")}<ChevronRight size={18} /></button></div>
         </form>
       </section>}
@@ -347,10 +436,11 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
         {videoFrames && <p className="note"><Info size={18} />{t("framesPickHint")}</p>}
         {Boolean(imageCheck?.issues.length) && <p className="note note--warn"><AlertCircle size={18} />{imageCheck?.issues.map((issue) => t(`issue_${issue}`)).join(" ")}</p>}
         <div className="file-line"><FileText size={17} /><span className="file-line__name">{fileName}</span>{imageCheck && <span className="file-line__dim">{imageCheck.width}×{imageCheck.height}</span>}<button className="link-btn" onClick={() => { cancelScan(); openPicker(); }} disabled={scanning}><RotateCcw size={15} />{t("replace")}</button></div>
-        <p className={`note${slowHint ? " note--warn" : ""}`}>{scanning ? <Loader2 size={18} className="spin" /> : <ShieldCheck size={18} />}{frameProgress ? t("videoFrameProgress").replace("{i}", String(frameProgress.i)).replace("{n}", String(frameProgress.n)) + (slowHint && frameProgress.i === 1 ? ` ${t("coldStart")}` : "") : slowHint ? t("coldStart") : t("modelInference")}</p>
+        {progress ? <p className={`note${progress.state === "offline" ? " note--warn" : ""}`} role="status">{progress.state === "offline" ? <CloudOff size={18} /> : <Loader2 size={18} className="spin" />}<span>{progress.state === "offline" ? t("waitingHelp") : progress.state === "sending" ? t("sendingPhotos") : [progress.photos > 1 && t("videoFrameProgress").replace("{i}", String(Math.min(progress.analysed + 1, progress.photos))).replace("{n}", String(progress.photos)), t("queuedHelp"), progress.ahead > 0 && t("queueAhead").replace("{n}", String(progress.ahead))].filter(Boolean).join(" ")}</span></p>
+          : <p className={`note${slowHint ? " note--warn" : ""}`}>{scanning ? <Loader2 size={18} className="spin" /> : <ShieldCheck size={18} />}{frameProgress ? t("videoFrameProgress").replace("{i}", String(frameProgress.i)).replace("{n}", String(frameProgress.n)) + (slowHint && frameProgress.i === 1 ? ` ${t("coldStart")}` : "") : slowHint ? t("coldStart") : t(clinic ? "photoToServer" : "modelInference")}</p>}
         {scanError && <p className="note note--error" role="alert"><AlertCircle size={18} />{scanError}</p>}
         <div className="flow-actions">
-          {unreadable ? <button className="btn btn--primary btn--block" onClick={openPicker}><RotateCcw size={18} />{t("retakePhoto")}</button> : <button className="btn btn--primary btn--block" onClick={() => { if (!isDoubleTap()) void beginScan(); }} disabled={scanning}>{scanning ? <Loader2 size={18} className="spin" /> : <ScanEye size={18} />}{scanning ? t("analyzing") : t("runScreening")}</button>}
+          {unreadable ? <button className="btn btn--primary btn--block" onClick={openPicker}><RotateCcw size={18} />{t("retakePhoto")}</button> : clinic && scanning ? <button className="btn btn--primary btn--block" onClick={restart}><Plus size={18} />{t("nextPatient")}</button> : <button className="btn btn--primary btn--block" onClick={() => { if (!isDoubleTap()) void beginScan(); }} disabled={scanning}>{scanning ? <Loader2 size={18} className="spin" /> : <ScanEye size={18} />}{scanning ? t("analyzing") : t("runScreening")}</button>}
           {scanning ? <button className="btn btn--ghost btn--block" onClick={cancelScan}>{t("cancel")}</button> : <button className="btn btn--ghost btn--block" onClick={() => goTo(2)}>{t("backCapture")}</button>}
         </div>
       </section>}

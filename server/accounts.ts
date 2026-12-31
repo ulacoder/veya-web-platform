@@ -19,7 +19,7 @@ export function accountRoutes(config: Config, pool: pg.Pool, sessions: Sessions)
   const describe = async (person: Person) => {
     const { rows: clinics } = await inScope(pool, person, (db) => db.query(
       "SELECT c.id, c.name, m.role FROM memberships m JOIN clinics c ON c.id = m.clinic_id WHERE m.user_id = $1 AND m.active ORDER BY m.created_at", [person.userId]));
-    return { user: { id: person.userId, name: person.name, email: person.email }, clinic: { id: person.clinicId, name: person.clinic }, role: person.role, clinics };
+    return { user: { id: person.userId, name: person.name, email: person.email }, clinic: { id: person.clinicId, name: person.clinic }, role: person.role, clinics, realPatients: config.realPatients };
   };
   const signIn = async (req: Request, res: Response, scope: Required<Scope>, address: string, db: Db) => {
     await sessions.forgetAttempts(db, address, req.ip);

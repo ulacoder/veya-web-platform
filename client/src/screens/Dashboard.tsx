@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, CircleHelp, ScanEye } from "lucide-react";
 import { FundusArt } from "@/components/FundusArt";
 import { PatientRow } from "@/components/PatientRow";
-import { diseaseStatus } from "@/lib/clinical";
+import { useHistory, useStats } from "@/hooks/useHistory";
+import { api } from "@/lib/api";
 import { readInferenceEndpoint } from "@/lib/endpoint";
 import { localeFor, useI18n, type Language } from "@/lib/i18n";
 import { serverAnswers } from "@/lib/inference";
-import { activeProfile } from "@/lib/profiles";
 import { scanKey, type Patient } from "@/lib/scans";
+import { useSession } from "@/lib/session";
 import type { TabKey } from "@/screens/tabs";
 
 function formatToday(language: Language) {
@@ -29,40 +30,26 @@ type AiState = "checking" | "ready" | "down";
 
 /** Asks the AI server whether it is there. Opening the dashboard also wakes a sleeping server up before the first photo. */
 function useAiState(): AiState {
+  const { session } = useSession();
   const [state, setState] = useState<AiState>("checking");
   useEffect(() => {
     const controller = new AbortController();
-    void serverAnswers(readInferenceEndpoint(), controller.signal).then((answers) => { if (!controller.signal.aborted) setState(answers ? "ready" : "down"); });
+    const answers = session.mode === "clinic" ? api<{ ready: boolean }>("GET", "/ai").then(({ ready }) => ready, () => false) : serverAnswers(readInferenceEndpoint(), controller.signal);
+    void answers.then((answers) => { if (!controller.signal.aborted) setState(answers ? "ready" : "down"); });
     return () => controller.abort();
   }, []);
   return state;
 }
 
-export function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { history: Patient[]; onStart: () => void; onTab: (tab: TabKey) => void; onSelect: (patient: Patient) => void; onHelp: () => void }) {
+export function Dashboard({ showDemo, onStart, onTab, onSelect, onHelp }: { showDemo: boolean; onStart: () => void; onTab: (tab: TabKey) => void; onSelect: (patient: Patient) => void; onHelp: () => void }) {
   const { language, t } = useI18n();
-  const profile = activeProfile();
-  const stats = useMemo(() => {
-    const today = new Date();
-    const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
-    const onDay = (scan: Patient, day: Date) => Boolean(scan.scannedAt) && new Date(scan.scannedAt as string).toDateString() === day.toDateString();
-    const latencies = history.filter((scan) => scan.latencyMs).slice(0, 30).map((scan) => scan.latencyMs as number);
-    const withResult = history.filter((scan) => scan.result);
-    return {
-      todayCount: history.filter((scan) => onDay(scan, today)).length,
-      yesterdayCount: history.filter((scan) => onDay(scan, yesterday)).length,
-      highRisk: history.filter((scan) => scan.risk === "High risk").length,
-      avgLatency: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length / 1000 : null,
-      latencyCount: latencies.length,
-      total: withResult.length,
-      dr: withResult.filter((scan) => diseaseStatus(scan.result, "dr") === "positive").length,
-      glaucoma: withResult.filter((scan) => diseaseStatus(scan.result, "glaucoma") === "positive").length,
-      cataract: withResult.filter((scan) => diseaseStatus(scan.result, "cataract") === "positive").length,
-    };
-  }, [history]);
+  const { session } = useSession();
+  const { items: history } = useHistory(undefined, showDemo);
+  const stats = useStats(showDemo);
   const ai = useAiState();
   const delta = stats.todayCount - stats.yesterdayCount;
   const signed = (value: number) => `${value > 0 ? "+" : ""}${value}`;
-  const firstName = (profile?.name || "").trim().split(/\s+/)[0] || "Doctor";
+  const firstName = session.name.trim().split(/\s+/)[0] || "Doctor";
   const conditions = [
     { key: "dr", label: t("retinopathy"), count: stats.dr },
     { key: "glaucoma", label: t("glaucoma"), count: stats.glaucoma },
@@ -73,7 +60,7 @@ export function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { histo
       <header className="page-head">
         <p className="page-head__kicker">{formatToday(language)}</p>
         <h1>{t(greetingKey())}, {firstName}</h1>
-        {profile?.hospital && <p className="page-head__sub">{profile.hospital}</p>}
+        {session.hospital && <p className="page-head__sub">{session.hospital}</p>}
       </header>
 
       <section className="hero" aria-labelledby="hero-title">
@@ -94,7 +81,7 @@ export function Dashboard({ history, onStart, onTab, onSelect, onHelp }: { histo
       <section className="kpis" aria-label={t("practicePulse")}>
         <div className="kpi"><span className="kpi__label">{t("screeningsToday")}</span><strong className="kpi__value">{stats.todayCount}</strong><span className="kpi__meta">{t("vsYesterday").replace("{value}", signed(delta))}</span></div>
         <div className="kpi kpi--risk"><span className="kpi__label">{t("highRiskDetected")}</span><strong className="kpi__value">{stats.highRisk}</strong><span className="kpi__meta">{t("needsFollowup")}</span></div>
-        <div className="kpi"><span className="kpi__label">{t("avgLatency")}</span><strong className="kpi__value">{stats.avgLatency === null ? "—" : <>{stats.avgLatency.toFixed(1)}<small> {t("sec")}</small></>}</strong><span className="kpi__meta">{stats.latencyCount ? t("last30") : t("noData")}</span></div>
+        <div className="kpi"><span className="kpi__label">{t("avgLatency")}</span><strong className="kpi__value">{stats.averageMs === null ? "—" : <>{(stats.averageMs / 1000).toFixed(1)}<small> {t("sec")}</small></>}</strong><span className="kpi__meta">{t(stats.averageMs === null ? "noData" : "last30")}</span></div>
       </section>
 
       <div className="dash-grid">

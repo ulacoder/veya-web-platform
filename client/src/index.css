@@ -134,6 +134,8 @@ img, svg { display: block; }
 .badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 7px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .badge--risk { color: var(--risk); background: var(--risk-bg); }
 .badge--ok { color: var(--ok); background: var(--ok-bg); }
+.badge--wait { color: var(--ink-2); background: #e8eeea; }
+.badge--warn { color: var(--warn); background: var(--warn-bg); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
 .chip--dark { color: white; background: rgba(11, 42, 33, .72); backdrop-filter: blur(6px); }
 .chip--ok { color: var(--ok); background: rgba(228, 244, 234, .95); }
@@ -257,6 +259,7 @@ img, svg { display: block; }
 .patient-row__end { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .patient-row__score { color: var(--ink-2); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .patient-row__chev { flex: none; color: var(--ink-3); }
+.patient-row__seen { display: inline-block; margin-left: 7px; color: var(--green); vertical-align: -2px; }
 .check { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px; color: white; box-shadow: inset 0 0 0 2px var(--line-input); }
 .check.is-on { background: var(--green); box-shadow: none; }
 .check.is-locked { opacity: .35; }
@@ -297,11 +300,11 @@ img, svg { display: block; }
 .field__label { color: var(--ink); font-size: 15px; font-weight: 600; }
 .field__opt { color: var(--ink-3); font-weight: 450; }
 .field__help { color: var(--ink-3); font-size: 13.5px; line-height: 1.45; }
-.field input, .field textarea, .search input { width: 100%; min-height: 50px; padding: 12px 14px; border: 1px solid var(--line-input); border-radius: 13px; background: var(--surface); color: var(--ink); font-size: 16px; transition: border-color .15s, box-shadow .15s; }
+.field input, .field textarea, .field select, .search input { width: 100%; min-height: 50px; padding: 12px 14px; border: 1px solid var(--line-input); border-radius: 13px; background: var(--surface); color: var(--ink); font-size: 16px; transition: border-color .15s, box-shadow .15s; }
 .field textarea { min-height: 96px; resize: vertical; line-height: 1.45; }
 .field input::placeholder, .field textarea::placeholder, .search input::placeholder { color: #6f8179; }
 .field input:hover, .field textarea:hover { border-color: var(--ink-3); }
-.field input:focus, .field textarea:focus, .search input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 16%, transparent); }
+.field input:focus, .field textarea:focus, .field select:focus, .search input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 16%, transparent); }
 .field input:disabled { color: var(--ink-3); background: var(--surface-2); border-style: dashed; }
 .input-icon { position: relative; display: block; }
 .input-icon svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
@@ -471,6 +474,32 @@ img, svg { display: block; }
 .setting__text span { color: var(--ink-3); font-size: 14px; line-height: 1.4; }
 .setting__control { flex: none; display: flex; align-items: center; }
 .field--inset { padding: 16px; }
+.agree { display: flex; align-items: flex-start; gap: 11px; color: var(--ink-2); font-size: 15px; cursor: pointer; }
+.agree input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--green); }
+
+/* ---------- The clinic: staff, devices, log, doctors' findings ---------- */
+.page > .panel + .panel, .page > .panel + .btn { margin-top: 16px; }
+.profile .form + .form { margin-top: 24px; }
+.clinic-group { margin-top: 26px; }
+.clinic-form { margin-bottom: 14px; }
+.clinic-row { flex-wrap: wrap; }
+.clinic-row .setting__text { flex-basis: 200px; overflow-wrap: anywhere; }
+.clinic-row.is-off strong { color: var(--ink-3); text-decoration: line-through; }
+.clinic-row__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.clinic-row__do select { min-height: 40px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); font-size: 14.5px; }
+.clinic-name { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.clinic-name .field { flex: 1; }
+.clinic-link { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; padding: 16px; border: 1px solid var(--ok-line); border-radius: var(--radius); background: var(--ok-bg); }
+.clinic-link > div { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 200px; font-size: 14.5px; }
+.clinic-link code { font-size: 13.5px; overflow-wrap: anywhere; user-select: all; }
+.clinic-log ol { max-height: 420px; margin-top: 10px; overflow-y: auto; }
+.clinic-log li { display: grid; grid-template-columns: 112px 1fr; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+.clinic-log time, .clinic-log li > span:last-child { color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.clinic-log li > span:last-child { grid-column: 2; overflow-wrap: anywhere; }
+.review .form { margin-top: 14px; }
+.review__saved { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14.5px; }
+.review__saved span { margin-left: 8px; color: var(--ink-3); font-size: 13.5px; }
+.review__saved p { margin-top: 3px; color: var(--ink-2); }
 .switch { position: relative; width: 52px; height: 32px; border-radius: 99px; background: #82948c; transition: background-color .18s var(--ease); }
 .switch span { position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: white; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .18s var(--ease); }
 .switch.is-on { background: var(--green); }
@@ -529,6 +558,11 @@ img, svg { display: block; }
 .auth__card h1 { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 .auth__card .lead { margin: 8px 0 24px; }
 .auth__switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin-top: 14px; color: var(--ink-3); font-size: 15px; }
+.auth__note { margin-bottom: 16px; }
+.auth__forgot { margin-top: 14px; color: var(--ink-3); font-size: 14.5px; text-align: center; }
+.auth__forgot summary { color: var(--green); font-weight: 600; cursor: pointer; }
+.auth__forgot p { margin-top: 6px; }
+.auth__demo { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
 .auth__card .fine-print { justify-content: center; margin-top: 18px; }
 
 /* =========================================================================

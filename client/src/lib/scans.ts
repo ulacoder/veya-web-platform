@@ -1,5 +1,6 @@
 // Saved screenings of the signed-in doctor.
 import { scoreText, diseaseValue, type Explanation, type InferenceResult, type Recommendations } from "@/lib/clinical";
+import type { SavedReview } from "@/lib/clinicScans";
 import { storeScans, type SaveOutcome } from "@/lib/history";
 import { localeFor, type Language, type T } from "@/lib/i18n";
 import { ACTIVE_PROFILE_KEY } from "@/lib/profiles";
@@ -26,6 +27,14 @@ export type Patient = {
   latencyMs?: number;
   video?: { frames: number; agreement: Record<string, number>; raised?: ("dr" | "glaucoma" | "cataract")[] };
   retake?: boolean; // the AI suggests a better photo, the result is still valid
+  // Only in a clinic. "waiting": not sent yet, "refused": the server does not take it, the rest are states of the server.
+  status?: "waiting" | "refused" | "queued" | "done" | "unreadable" | "failed";
+  problem?: string;
+  patientId?: string;
+  author?: string;
+  mine?: boolean;
+  reviewed?: boolean;
+  reviews?: SavedReview[];
 };
 
 const HISTORY_STORAGE_KEY_BASE = "veya_scan_history";

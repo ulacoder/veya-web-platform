@@ -175,12 +175,12 @@ export function screeningRoutes(pool: pg.Pool, images: ImageStore, sessions: Ses
       const row = (await db.query(`SELECT ${FIELDS}, s.photo_count AS photos ${FROM} WHERE ${VISIBLE} AND s.id = $3`, [onlyOwn(person), person.userId, id])).rows[0];
       if (!row) throw new HttpError(404, "not_found");
       const { rows: answers } = await db.query("SELECT position, raw FROM ai_results WHERE screening_id = $1 ORDER BY position", [id]);
-      if (row.status !== "done") {
+      if (row.status === "queued") {
         const { rows } = await db.query("SELECT count(*)::int AS ahead FROM analysis_jobs WHERE state IN ('waiting', 'running') AND created_at < (SELECT created_at FROM analysis_jobs WHERE screening_id = $1)", [id]);
         return { ...row, analysed: answers.length, ahead: rows[0].ahead };
       }
-      const seen = combine(answers);
-      const details = "unreadable" in seen ? {} : { explanation: seen.answer.explanation, recommendations: seen.answer.recommendations, retake: seen.answer.retake, video: seen.video };
+      const seen = row.status === "done" ? combine(answers) : null;
+      const details = !seen || "unreadable" in seen ? {} : { explanation: seen.answer.explanation, recommendations: seen.answer.recommendations, retake: seen.answer.retake, video: seen.video };
       const { rows: reviews } = await db.query(
         `SELECT r.id, r.basis, r.photo_ok AS "photoOk", r.dr, r.dr_grade AS "drGrade", r.glaucoma, r.cataract, r.comment, r.created_at AS at, u.name AS reviewer
          FROM doctor_reviews r JOIN users u ON u.id = r.reviewer_id WHERE r.screening_id = $1 ORDER BY r.created_at DESC`, [id]);
