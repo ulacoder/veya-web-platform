@@ -9,5 +9,5 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "client/src") } },
   build: { outDir: path.resolve(import.meta.dirname, "dist/public"), emptyOutDir: true },
-  server: { port: 3000, host: true },
+  server: { port: 3000, host: true, proxy: { "/api": { target: "http://localhost:3001", changeOrigin: false } } }, // the API: pnpm dev:api
 });

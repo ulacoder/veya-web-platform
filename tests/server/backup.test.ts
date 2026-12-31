@@ -23,7 +23,10 @@ describe.skipIf(!ADMIN_URL)("a backup", () => {
   beforeAll(async () => { veya = await startVeya(); target = await freshDatabase(); folder = await mkdtemp(path.join(tmpdir(), "veya-backup-")); });
   afterAll(async () => { await target.drop(); await veya.stop(); await rm(folder, { recursive: true, force: true }); });
 
-  it("brings the records, the photos and the isolation of clinics back into an empty database", async () => {
+  it("brings the records, the photos and the isolation of clinics back into an empty database", async ({ skip }) => {
+    const { rows: [{ version }] } = await veya.database.owner.query("SELECT current_setting('server_version_num')::int / 10000 AS version");
+    const { stdout } = await run("pg_dump", ["--version"]);
+    if (!stdout.includes(` ${version}.`)) skip(); // a newer pg_dump writes settings the server does not know
     const owner = await veya.clinic("owner@backup.kz");
     const { id } = await veya.upload(owner);
     const removed = await veya.upload(owner);
