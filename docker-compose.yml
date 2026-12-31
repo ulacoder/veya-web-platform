@@ -1,0 +1,72 @@
+# Everything on one server of a clinic or of a Kazakhstan data centre. The first start: scripts/setup.sh
+x-app: &app
+  build: .
+  image: veya-platform
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgres://veya_app:${APP_DB_PASSWORD:?run scripts/setup.sh first}@db:5432/veya
+    IMAGES_DIR: /data/images
+    AI_URL: http://ai:8000
+    DATA_IN_KAZAKHSTAN: ${DATA_IN_KAZAKHSTAN:-no}
+  volumes: ["images:/data/images"]
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+
+services:
+  web:
+    <<: *app
+    environment:
+      <<: *env
+      SIGNUP: ${SIGNUP:-code}
+      SIGNUP_CODE: ${SIGNUP_CODE}
+      TRUST_PROXY: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/status"]
+      interval: 10s
+      retries: 12
+  worker:
+    <<: *app
+    command: ["node", "dist/worker.js"]
+    stop_grace_period: 200s # lets the AI finish the photo it is working on
+  migrate:
+    build: .
+    image: veya-platform
+    command: ["node", "dist/cli.js", "migrate"]
+    environment: &owner
+      OWNER_DATABASE_URL: postgres://veya:${DB_PASSWORD:?run scripts/setup.sh first}@db:5432/veya
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      SITE_URL: https://${DOMAIN:-localhost}
+    depends_on:
+      db: { condition: service_healthy }
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: veya, POSTGRES_DB: veya, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U veya"]
+      interval: 5s
+      retries: 20
+  # The AI server from the neighbouring repository veya-ai-model. It has no public address.
+  ai:
+    build: ${VEYA_AI_PATH:-../veya-ai-model}
+    restart: unless-stopped
+  # Every day: the database and the photos into ./backups. Copy that folder to another machine as well.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { PGHOST: db, PGUSER: veya, PGDATABASE: veya, PGPASSWORD: "${DB_PASSWORD}", IMAGES_DIR: /images, BACKUP_DIR: /backups }
+    volumes: ["images:/images:ro", "./backups:/backups", "./scripts/backup.sh:/backup.sh:ro"]
+    depends_on:
+      db: { condition: service_healthy }
+    command: ["sh", "-c", "while true; do if sh /backup.sh; then sleep 86400; else sleep 300; fi; done"]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to web:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+volumes:
+  data:
+  images:
+  certificates:

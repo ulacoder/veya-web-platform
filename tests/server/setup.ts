@@ -51,7 +51,7 @@ export async function freshDatabase() {
   const owner = createPool(url(), 3);
   const pools = [owner];
   return {
-    owner,
+    owner, name,
     asApp: () => { const pool = createPool(url("veya_app"), 5); pools.push(pool); return pool; },
     async drop() { await Promise.all(pools.map((pool) => pool.end())); await admin.query(`DROP DATABASE ${name} WITH (FORCE)`); await admin.end(); },
   };
