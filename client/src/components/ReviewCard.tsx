@@ -49,8 +49,10 @@ export function ReviewCard({ screeningId, reviews, onSaved }: { screeningId: str
         <form className="form" onSubmit={(event) => void save(event)}>
           <Choice label={t("reviewBasis")} value={form.basis} onChange={(basis) => set({ basis })} options={[{ value: "photo", label: t("basis_photo") }, { value: "exam", label: t("basis_exam") }]} />
           <Choice label={t("photoUsable")} value={form.photoOk === null ? null : form.photoOk ? "yes" : "no"} onChange={(value) => set({ photoOk: value === "yes" })} options={findings.slice(0, 2)} />
-          {DISEASE_ORDER.map((key) => <Choice key={key} label={t(NAMES[key])} value={form[key]} onChange={(value) => set({ [key]: value })} options={findings} />)}
+          <Choice label={t("drName")} value={form.dr} onChange={(dr) => set({ dr })} options={findings} />
           {form.dr === "yes" && <Choice label={t("drStage")} value={String(form.drGrade ?? "")} onChange={(value) => set({ drGrade: Number(value) || null })} options={[{ value: "", label: t("notStated") }, ...["1", "2", "3", "4"].map((value) => ({ value, label: value }))]} />}
+          <Choice label={t("glaucomaName")} value={form.glaucoma} onChange={(glaucoma) => set({ glaucoma })} options={findings} />
+          <Choice label={t("cataractName")} value={form.cataract} onChange={(cataract) => set({ cataract })} options={findings} />
           <label className="field"><span className="field__label">{t("comment")} <span className="field__opt">{t("optionalShort")}</span></span><textarea rows={2} maxLength={2000} value={form.comment} onChange={(event) => set({ comment: event.target.value })} /></label>
           <button className="btn btn--secondary btn--block" type="submit" disabled={busy || !complete}>{busy && <Loader2 size={18} className="spin" />}{t("reviewSave")}</button>
         </form>

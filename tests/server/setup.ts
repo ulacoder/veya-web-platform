@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import express from "express";
 import { createAiClient } from "../../server/ai";
 import { createApp } from "../../server/app";
 import type { Config } from "../../server/config";
@@ -18,8 +19,8 @@ import { response } from "../fixtures";
 /** A superuser of a throwaway PostgreSQL 16, for example postgres://postgres@127.0.0.1:5432/postgres */
 export const ADMIN_URL = process.env.TEST_DATABASE_URL;
 export const PASSWORD = "long-password-1";
-/** The smallest valid JPEG header is enough: the stand-in for the AI does not look at the picture. */
-export const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(200)]);
+/** 8×8 pixels of the colour of a retina. */
+export const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCGiiivPPVP/9k=", "base64");
 const HEATMAP = `data:image/jpeg;base64,${JPEG.toString("base64")}`;
 
 type Json = Record<string, any>;
@@ -58,7 +59,8 @@ export async function freshDatabase() {
 
 const listen = async (server: Server) => { await new Promise<void>((done) => server.listen(0, "127.0.0.1", done)); return `http://127.0.0.1:${(server.address() as AddressInfo).port}`; };
 
-export async function startVeya(settings: Partial<Config> = {}) {
+/** "site": also serves the built page, for tests in a real browser. */
+export async function startVeya(settings: Partial<Config> = {}, site?: string) {
   const database = await freshDatabase();
   await migrate(database.owner, await readMigrations(), "app-password");
   const folder = await mkdtemp(path.join(tmpdir(), "veya-images-"));
@@ -78,7 +80,9 @@ export async function startVeya(settings: Partial<Config> = {}) {
   });
   const aiUrl = await listen(aiServer);
   const config: Config = { pool, images: diskStore(folder), mailer: noMail, signup: "code", signupCode: "secret-code", aiUrl, aiParallel: 1, realPatients: true, secureCookies: true, trustProxy: true, ...settings };
-  const web = createServer(createApp(config));
+  const app = createApp(config);
+  if (site) app.use(express.static(site)).get("*", (_req, res) => { res.sendFile(path.join(site, "index.html")); });
+  const web = createServer(app);
   const base = await listen(web);
   const tools = { pool, images: config.images!, ai: createAiClient(aiUrl), parallel: 1 };
 
@@ -109,7 +113,7 @@ export async function startVeya(settings: Partial<Config> = {}) {
     return { id, patient: made.body.patient as { id: string; name: string; number: string } };
   };
   return {
-    database, pool, folder, ai, tools, browser, clinic, colleague, screening, upload,
+    address: base.replace("127.0.0.1", "localhost"), database, pool, folder, ai, tools, browser, clinic, colleague, screening, upload,
     work: async () => { let done = 0; while (await processNext(tools)) done++; return done; },
     async stop() { web.close(); aiServer.close(); await database.drop(); await rm(folder, { recursive: true, force: true }); },
   };
