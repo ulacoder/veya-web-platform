@@ -43,18 +43,18 @@ export function HistoryScreen({ showDemo, onSelect }: { showDemo: boolean; onSel
         </div>
       </header>
       <section className="kpis kpis--compact" aria-label={t("total")}>
-        <div className="kpi"><span className="kpi__label">{t("total")}</span><strong className="kpi__value">{counts.all}</strong></div>
-        <div className="kpi"><span className="kpi__label">{t("normal")}</span><strong className="kpi__value">{counts.all ? Math.round((counts.normal / counts.all) * 100) : 0}<small>%</small></strong></div>
-        <div className="kpi kpi--risk"><span className="kpi__label">{t("followups")}</span><strong className="kpi__value">{counts.high}</strong></div>
+        <div className="kpi"><span className="kpi__label">{t("total")}</span><strong className="kpi__value">{counts?.all ?? "—"}</strong></div>
+        <div className="kpi"><span className="kpi__label">{t("normal")}</span><strong className="kpi__value">{counts ? Math.round((counts.normal / (counts.all || 1)) * 100) : "—"}<small>%</small></strong></div>
+        <div className="kpi kpi--risk"><span className="kpi__label">{t("followups")}</span><strong className="kpi__value">{counts?.high ?? "—"}</strong></div>
       </section>
       <div className="toolbar">
         <label className="search"><Search size={18} aria-hidden="true" /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search")} aria-label={t("search")} />{query && <button onClick={() => setQuery("")} aria-label={t("close")}><X size={16} /></button>}</label>
-        <div className="seg" role="radiogroup" aria-label={t("allFilter")}>{(["all", "high", "normal"] as RiskFilter[]).map((item) => <button key={item} role="radio" aria-checked={filter === item} className={filter === item ? "is-active" : ""} onClick={() => setFilter(item)}>{filterLabel(item)}<span className="seg__count">{counts[item]}</span></button>)}</div>
+        <div className="seg" role="radiogroup" aria-label={t("allFilter")}>{(["all", "high", "normal"] as RiskFilter[]).map((item) => <button key={item} role="radio" aria-checked={filter === item} className={filter === item ? "is-active" : ""} onClick={() => setFilter(item)}>{filterLabel(item)}<span className="seg__count">{counts?.[item] ?? "—"}</span></button>)}</div>
       </div>
       {manageMode && <div className="manage-bar"><span>{t("selectedCount").replace("{n}", String(selectedScans.length))}</span>{!clinic && <span className="manage-bar__hint">{t("demoLocked")}</span>}<button className="btn btn--danger btn--sm" disabled={!selectedScans.length} onClick={() => void removeSelected()}><Trash2 size={16} />{t("delete")}</button></div>}
-      {failed && <p className="note note--warn" role="status"><AlertCircle size={18} />{t("serverSilent")}</p>}
+      {failed && <p className="note note--warn history-note" role="status"><AlertCircle size={18} />{t("serverSilent")}</p>}
       <section className="panel panel--flush">
-        {filtered.length ? <div className="list">{filtered.map((patient) => <PatientRow key={`${patient.source}-${scanKey(patient)}`} patient={patient} selectable={manageMode} selected={selectedIds.includes(scanKey(patient))} onClick={() => manageMode ? toggleSelected(patient) : onSelect(patient)} />)}</div> : <div className="empty"><Search size={22} /><strong>{counts.all ? t("noFound") : t("resultsEmpty")}</strong><span>{counts.all ? t("tryAgain") : t("resultsEmptyHint")}</span></div>}
+        {filtered.length ? <div className="list">{filtered.map((patient) => <PatientRow key={`${patient.source}-${scanKey(patient)}`} patient={patient} selectable={manageMode} selected={selectedIds.includes(scanKey(patient))} onClick={() => manageMode ? toggleSelected(patient) : onSelect(patient)} />)}</div> : <div className="empty"><Search size={22} /><strong>{counts?.all ? t("noFound") : t("resultsEmpty")}</strong><span>{counts?.all ? t("tryAgain") : t("resultsEmptyHint")}</span></div>}
       </section>
       {more && <button className="btn btn--secondary btn--block" onClick={more}>{t("showMore")}</button>}
     </div>

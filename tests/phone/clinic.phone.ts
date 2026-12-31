@@ -74,11 +74,11 @@ describe.skipIf(!ADMIN_URL)("a clinic", () => {
     await owner.getByLabel("Ваше имя").fill("Сауле Ахметова");
     await owner.getByLabel("Email").fill("owner@zharyq.kz");
     await owner.getByLabel("Пароль").fill(PASSWORD);
+    await picture(owner, "Бэкенд 1 — регистрация клиники");
     await owner.getByLabel("Код регистрации").fill("wrong");
     await button(owner, "Зарегистрировать клинику").click();
     await owner.getByText("Неверный код регистрации.").waitFor();
     await owner.getByLabel("Код регистрации").fill("secret-code");
-    await picture(owner, "Бэкенд 1 — регистрация клиники");
     await button(owner, "Зарегистрировать клинику").click();
     await owner.getByText("Скринингов пока нет").waitFor();
     expect(await owner.getByText("Демо").count()).toBe(0);

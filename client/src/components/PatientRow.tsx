@@ -33,7 +33,7 @@ export function PatientRow({ patient, onClick, selectable, selected }: { patient
       <FundusThumb variant={patient.thumb} image={patient.image} />
       <span className="patient-row__main">
         <span className="patient-row__name">{patient.name}{patient.source === "demo" && <span className="tag tag--demo">{t("demo")}</span>}{patient.reviewed && <Stethoscope size={15} className="patient-row__seen" aria-label={t("reviewed")} />}</span>
-        <span className="patient-row__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span></span>
+        <span className="patient-row__meta">{patient.id && <span>{patient.id}</span>}<span>{scanWhen(patient, language, t)}</span></span>
       </span>
       <span className="patient-row__eye">{patient.eye}</span>
       <span className="patient-row__end">{status ? <StatusBadge status={status} /> : <><RiskBadge risk={patient.risk} /><span className="patient-row__score">{scoreText(patient)}</span></>}</span>

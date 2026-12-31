@@ -10,11 +10,10 @@ import { useSession } from "@/lib/session";
 
 export type HistoryQuery = { q: string; risk: "all" | "high" | "normal" };
 type Counts = { all: number; high: number; normal: number };
-export type History = { items: Patient[]; counts: Counts; failed: boolean; more: (() => void) | null; all: () => Promise<Patient[]> };
+export type History = { items: Patient[]; counts: Counts | null; failed: boolean; more: (() => void) | null; all: () => Promise<Patient[]> };
 export type Stats = { todayCount: number; yesterdayCount: number; highRisk: number; averageMs: number | null; total: number; dr: number; glaucoma: number; cataract: number };
 
 const EVERYTHING: HistoryQuery = { q: "", risk: "all" };
-const NO_COUNTS: Counts = { all: 0, high: 0, normal: 0 };
 const REFRESH_MS = 5_000;
 
 /** Counts the changes of the history, so that everything shown from it is read again. */
@@ -51,7 +50,7 @@ export function useHistory(query: HistoryQuery = EVERYTHING, showDemo = false): 
   const clinic = session.mode === "clinic";
   const [version, refresh] = useVersion();
   const local = useLocalScans(!clinic, session.id, showDemo, version);
-  const [server, setServer] = useState<{ items: Patient[]; counts: Counts; next: string | null; failed: boolean }>({ items: [], counts: NO_COUNTS, next: null, failed: false });
+  const [server, setServer] = useState<{ items: Patient[]; counts: Counts | null; next: string | null; failed: boolean }>({ items: [], counts: null, next: null, failed: false });
   const { q, risk } = query;
 
   const read = useCallback((before?: string | null) => api<Page>("GET", `/screenings?${new URLSearchParams({ q, risk, ...(before ? { before } : {}) })}`), [q, risk]);
