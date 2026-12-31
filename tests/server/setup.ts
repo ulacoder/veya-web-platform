@@ -52,6 +52,12 @@ export async function freshDatabase() {
   const pools = [owner];
   return {
     owner, name,
+    /** The role veya_app is common to the whole PostgreSQL, so test files that run side by side take turns. */
+    async build() {
+      const turn = await admin.connect();
+      try { await turn.query("SELECT pg_advisory_lock(838594)"); return await migrate(owner, await readMigrations(), "app-password"); }
+      finally { await turn.query("SELECT pg_advisory_unlock(838594)"); turn.release(); }
+    },
     asApp: () => { const pool = createPool(url("veya_app"), 5); pools.push(pool); return pool; },
     async drop() { await Promise.all(pools.map((pool) => pool.end())); await admin.query(`DROP DATABASE ${name} WITH (FORCE)`); await admin.end(); },
   };
@@ -62,7 +68,7 @@ const listen = async (server: Server) => { await new Promise<void>((done) => ser
 /** "site": also serves the built page, for tests in a real browser. */
 export async function startVeya(settings: Partial<Config> = {}, site?: string) {
   const database = await freshDatabase();
-  await migrate(database.owner, await readMigrations(), "app-password");
+  await database.build();
   const folder = await mkdtemp(path.join(tmpdir(), "veya-images-"));
   const pool = database.asApp();
 

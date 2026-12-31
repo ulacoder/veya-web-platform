@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inScope } from "../../server/db";
 import { diskStore, screeningFolder } from "../../server/images";
-import { migrate, readMigrations } from "../../server/migrate";
 import { ADMIN_URL, freshDatabase, JPEG, startVeya, type Veya } from "./setup";
 
 const run = promisify(execFile);
@@ -47,7 +46,7 @@ describe.skipIf(!ADMIN_URL)("a backup", () => {
     const to = environment(target.name, images);
     await run("sh", [script("restore.sh"), path.join(folder, dumps[1])], { env: to });
     await expect(run("sh", [script("restore.sh"), path.join(folder, dumps[1])], { env: to })).rejects.toThrow("not empty");
-    expect(await migrate(target.owner, await readMigrations(), "app-password")).toEqual([]);
+    expect(await target.build()).toEqual([]);
 
     const app = target.asApp();
     expect((await app.query("SELECT 1 FROM veya.screenings")).rowCount).toBe(0); // nothing without a clinic

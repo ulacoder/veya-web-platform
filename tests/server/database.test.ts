@@ -66,7 +66,7 @@ describe.skipIf(!ADMIN_URL)("row level security", () => {
 
   beforeAll(async () => {
     database = await freshDatabase();
-    await migrate(database.owner, await readMigrations(), "app-password");
+    await database.build();
     app = database.asApp();
     for (const i of [0, 1]) {
       const [c, u, p, s] = [clinics[i], users[i], patients[i], screenings[i]];
