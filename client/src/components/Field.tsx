@@ -11,3 +11,7 @@ export function Choice<V extends string>({ label, options, value, onChange }: { 
     </div>
   );
 }
+
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: () => void; label: string; disabled?: boolean }) {
+  return <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch${checked ? " is-on" : ""}`} disabled={disabled} onClick={onChange}><span /></button>;
+}

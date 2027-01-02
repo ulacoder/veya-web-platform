@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleCheck, CloudOff, ImageOff, Loader2, Stethoscope, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, CircleCheck, CloudOff, EyeOff, ImageOff, Loader2, Stethoscope, TriangleAlert } from "lucide-react";
 import { FundusArt } from "@/components/FundusArt";
 import { scoreText } from "@/lib/clinical";
 import { useI18n } from "@/lib/i18n";
@@ -13,15 +13,15 @@ function RiskBadge({ risk }: { risk: Patient["risk"] }) {
   return <span className={`badge badge--${risk === "High risk" ? "risk" : "ok"}`}>{risk === "High risk" ? <TriangleAlert size={13} /> : <CircleCheck size={13} />}{risk === "High risk" ? t("highRiskFilter") : t("normalFilter")}</span>;
 }
 
-const STATUS_ICON = { waiting: CloudOff, refused: TriangleAlert, queued: Loader2, unreadable: ImageOff, failed: TriangleAlert };
+const STATUS_ICON = { waiting: CloudOff, refused: TriangleAlert, queued: Loader2, unreadable: ImageOff, failed: TriangleAlert, hidden: EyeOff };
 type Unfinished = keyof typeof STATUS_ICON;
-/** Something else than an answer of the AI: not sent, in the queue, unreadable, failed. */
-export const unfinished = ({ status }: Patient): Unfinished | null => (status && status !== "done" ? status : null);
+/** Something else than an answer of the AI: not sent, in the queue, unreadable, failed, or kept back until the doctor has answered. */
+export const unfinished = ({ status, hidden }: Patient): Unfinished | null => (status && status !== "done" ? status : hidden ? "hidden" : null);
 
 function StatusBadge({ status }: { status: Unfinished }) {
   const { t } = useI18n();
   const Icon = STATUS_ICON[status];
-  return <span className={`badge badge--${status === "queued" || status === "waiting" ? "wait" : "warn"}`}><Icon size={13} className={status === "queued" ? "spin" : ""} />{t(`st_${status}`)}</span>;
+  return <span className={`badge badge--${status === "queued" || status === "waiting" || status === "hidden" ? "wait" : "warn"}`}><Icon size={13} className={status === "queued" ? "spin" : ""} />{t(`st_${status}`)}</span>;
 }
 
 export function PatientRow({ patient, onClick, selectable, selected }: { patient: Patient; onClick?: () => void; selectable?: boolean; selected?: boolean }) {

@@ -27,6 +27,8 @@ export type Patient = {
   latencyMs?: number;
   video?: { frames: number; agreement: Record<string, number>; raised?: ("dr" | "glaucoma" | "cataract")[] };
   retake?: boolean; // the AI suggests a better photo, the result is still valid
+  hidden?: boolean; // comparison mode: the AI has answered, but the doctor has to answer first
+  photo?: string; // the photo in full, only in an opened clinic screening
   // Only in a clinic. "waiting": not sent yet, "refused": the server does not take it, the rest are states of the server.
   status?: "waiting" | "refused" | "queued" | "done" | "unreadable" | "failed";
   problem?: string;
@@ -99,7 +101,7 @@ export function scanWhen(scan: Patient, language: Language, t: T) {
 export function exportScansCsv(scans: Patient[], language: Language, t: T) {
   const rows = [
     ["Patient", "Patient ID", "Age", "Date", "Eye", "Risk", "AI confidence", "DR grade", "Glaucoma", "Cataract", "Analysis time, s", "Notes", "Source"],
-    ...scans.map((scan) => [scan.name, scan.id, scan.age || "", scanWhen(scan, language, t), scan.eye, scan.risk, scoreText(scan), scan.result?.dr_grade ? String(scan.result.dr_grade.class) : "", scan.result ? `${diseaseValue(scan.result, "glaucoma")}%` : "", scan.result ? `${diseaseValue(scan.result, "cataract")}%` : "", scan.latencyMs ? (scan.latencyMs / 1000).toFixed(1) : "", scan.notes || "", scan.source === "live" ? "Live" : "Demo"]),
+    ...scans.map((scan) => [scan.name, scan.id, scan.age || "", scanWhen(scan, language, t), scan.eye, (scan.status ?? "done") !== "done" || scan.hidden ? "" : scan.risk, scoreText(scan), scan.result?.dr_grade ? String(scan.result.dr_grade.class) : "", scan.result ? `${diseaseValue(scan.result, "glaucoma")}%` : "", scan.result ? `${diseaseValue(scan.result, "cataract")}%` : "", scan.latencyMs ? (scan.latencyMs / 1000).toFixed(1) : "", scan.notes || "", scan.source === "live" ? "Live" : "Demo"]),
   ];
   const csv = rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n");
   // BOM so Excel opens Cyrillic text correctly.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CircleCheck, Download, Info, Loader2, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
+import { AlertCircle, CircleCheck, Download, EyeOff, Info, Loader2, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { ExplanationCard, RecommendationCard } from "@/components/Explanation";
 import { MetricsCard } from "@/components/MetricsCard";
@@ -13,7 +13,7 @@ import { fromServer, openScreening, removeScan } from "@/lib/clinicScans";
 import { errorText } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { notifyHistory, scanWhen, type Patient } from "@/lib/scans";
-import { isAdmin, useSession } from "@/lib/session";
+import { isAdmin, isMedic, useSession } from "@/lib/session";
 
 /** The list knows only the main facts. The explanation, the advice and the doctors' findings come when a card opens. */
 function useFullScan(row: Patient, clinic: boolean) {
@@ -41,7 +41,7 @@ export function PatientDrawer({ patient: row, onClose }: { patient: Patient; onC
     try { await api("POST", `/screenings/${patient.recordId}/analyse`); await read(); notifyHistory(); } catch (error) { toast.error(errorText(error, t)); }
   };
   const high = patient.risk === "High risk";
-  const why = status === "waiting" ? t("waitingHelp") : status === "queued" ? t("queuedHelp") : status === "failed" ? t("failedHelp")
+  const why = status === "hidden" ? t(isMedic(session) ? "hiddenHelpDoctor" : "hiddenHelpNurse") : status === "waiting" ? t("waitingHelp") : status === "queued" ? t("queuedHelp") : status === "failed" ? t("failedHelp")
     : status === "refused" ? errorText(new ApiError(400, patient.problem ?? ""), t) : `${t(`unreadable_${patient.problem ?? "other"}`)} ${t("retakeAdvice")}`;
   return (
     <Sheet label={t("screeningDetail")} onClose={onClose} className="sheet--patient">
@@ -49,14 +49,16 @@ export function PatientDrawer({ patient: row, onClose }: { patient: Patient; onC
         <FundusThumb variant={patient.thumb} image={patient.image} />
         <div><h2>{patient.name}{patient.source === "demo" && <span className="tag tag--demo">{t("demo")}</span>}</h2><p className="sheet-patient__meta"><span>{patient.id}</span><span>{scanWhen(patient, language, t)}</span>{patient.age && <span>{t("ageYears").replace("{value}", patient.age)}</span>}</p></div>
       </div>
-      {patient.image && <img className="sheet-image" src={patient.image} alt={t("uploadedPreview")} />}
-      {status ? <p className={`note${status === "queued" || status === "waiting" ? "" : " note--warn"}`} role="status">{status === "queued" ? <Loader2 size={18} className="spin" /> : <Info size={18} />}<span><strong>{t(`st_${status}`)}.</strong> {why}</span></p> : <>
+      {patient.image && (patient.photo
+        ? <a className="sheet-photo" href={patient.photo} target="_blank" rel="noopener"><img className="sheet-image" src={patient.photo} alt={t("uploadedPreview")} /><span>{t("openPhoto")}</span></a>
+        : <img className="sheet-image" src={patient.image} alt={t("uploadedPreview")} />)}
+      {status ? <p className={`note${status === "queued" || status === "waiting" || status === "hidden" ? "" : " note--warn"}`} role="status">{status === "queued" ? <Loader2 size={18} className="spin" /> : status === "hidden" ? <EyeOff size={18} /> : <Info size={18} />}<span><strong>{t(`st_${status}`)}.</strong> {why}</span></p> : <>
         <div className={`verdict verdict--compact verdict--${high ? "risk" : "ok"}`}>
           <span className="verdict__icon">{high ? <TriangleAlert size={20} /> : <CircleCheck size={20} />}</span>
           <div><h3>{analysis.hasResult ? analysis.statusTitle : high ? t("highRiskFilter") : t("normalFilter")}</h3>{analysis.hasResult && <p>{patient.recommendations ? `${patient.recommendations.headline} — ${patient.recommendations.timeframe}.` : analysis.statusDetail}</p>}</div>
         </div>
-        {patient.retake && <p className="note note--warn"><AlertCircle size={18} />{t("photoWarning")}</p>}
       </>}
+      {patient.retake && (!status || status === "hidden") && <p className="note note--warn"><AlertCircle size={18} />{t("photoWarning")}</p>}
       <dl className="facts">
         <div><dt>{t("eye")}</dt><dd>{patient.eye}, {patient.eye === "OS" ? t("left").toLowerCase() : t("right").toLowerCase()}</dd></div>
         {!status && <div><dt>{t("confidence")}</dt><dd>{scoreText(patient, t)}</dd></div>}

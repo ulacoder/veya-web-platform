@@ -4,7 +4,7 @@ import type pg from "pg";
 
 const FOLDER = new URL("./migrations/", import.meta.url);
 /** The newest migration the server code needs. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export type Migration = { id: number; name: string; sql: string; checksum: string };
 

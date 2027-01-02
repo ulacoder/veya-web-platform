@@ -183,6 +183,40 @@ describe.skipIf(!ADMIN_URL)("a clinic", () => {
     await nurse.getByText("похожи на ИИН").waitFor();
   });
 
+  it("in the comparison mode the doctor answers first, then the AI's answer opens", async () => {
+    await owner.reload();
+    await menu(owner, "clinic");
+    await owner.getByRole("switch", { name: "Режим сравнения" }).click();
+    await owner.locator('[role="switch"][aria-checked="true"]').waitFor();
+    await owner.locator('[role="switch"]').scrollIntoViewIfNeeded();
+    await picture(owner, "Пилот 1 — режим сравнения включён");
+
+    veya.ai.answers = [response({ glaucoma: ["positive", 0.86] })];
+    await screen(doctor, "Сравнение Тестов");
+    await doctor.getByText("Страницу можно закрыть").waitFor();
+    await veya.work();
+    await doctor.getByText("Ответ скрыт").waitFor();
+    await doctor.waitForFunction(() => { const photo = document.querySelector<HTMLImageElement>(".sheet-photo img"); return Boolean(photo?.complete && photo.naturalWidth > 520); }); // in full, not the small preview
+    const told = async (page: Page) => /86|признаки глаукомы|Высокий риск/i.test(await page.locator("main").innerText());
+    expect(await told(doctor)).toBe(false);
+    await picture(doctor, "Пилот 2 — врач отвечает первым");
+
+    await menu(owner, "history");
+    await row(owner, "Сравнение Тестов").filter({ hasText: "Ответ скрыт" }).click();
+    await owner.getByText("Запишите своё заключение").waitFor();
+    expect(await button(owner, "Экспорт PDF-отчёта").count()).toBe(0);
+    await button(owner, "Закрыть").click();
+
+    const choose = (question: string, answer: string) => doctor.locator(".review").getByRole("radiogroup", { name: question }).getByRole("radio", { name: answer, exact: true }).click();
+    for (const [question, answer] of [["На основании", "Снимка"], ["Снимок пригоден?", "Да"], ["Диабетическая ретинопатия", "Нет"], ["Глаукома", "Да"], ["Катаракта", "Нет"]]) await choose(question, answer);
+    await button(doctor, "Сохранить заключение").click();
+    await doctor.getByText("Выявлены признаки глаукомы").first().waitFor();
+    await picture(doctor, "Пилот 3 — ответ ИИ открылся");
+    await menu(owner, "clinic");
+    await owner.getByRole("switch", { name: "Режим сравнения" }).click();
+    await owner.locator('[role="switch"][aria-checked="false"]').waitFor();
+  });
+
   it("another clinic sees nothing of it, also with the exact addresses", async () => {
     const stranger = await open(await device("desk"));
     await button(stranger, "Зарегистрировать клинику").click();

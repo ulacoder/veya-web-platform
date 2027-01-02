@@ -7,7 +7,7 @@ import { isTouchDevice } from "@/hooks/useTyping";
 import { api } from "@/lib/api";
 import { watchScreening, type Progress } from "@/lib/clinicAnalysis";
 import { isHighRisk, readAnswer, scoreText, type Answer, type PhotoProblem } from "@/lib/clinical";
-import { fromServer } from "@/lib/clinicScans";
+import { fromServer, openScreening } from "@/lib/clinicScans";
 import { readDevice } from "@/lib/devices";
 import { holdDraft, removeDraft, saveDraft, type Draft } from "@/lib/draft";
 import { readInferenceEndpoint, withLanguage } from "@/lib/endpoint";
@@ -22,7 +22,7 @@ import { notifyHistory, saveScan, type Patient } from "@/lib/scans";
 import { useSession } from "@/lib/session";
 import { uid } from "@/lib/storage";
 import { extractBestFrames, isVideoFile, MAX_VIDEO_BYTES, type VideoFrame } from "@/lib/video";
-import { Results } from "@/screens/Results";
+import { HiddenResult, Results } from "@/screens/Results";
 
 function Stepper({ step }: { step: number }) {
   const { t } = useI18n();
@@ -271,6 +271,11 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
   };
 
   const beginScan = clinic ? beginInClinic : beginInBrowser;
+  /** Comparison mode: the doctor has written down the finding, now the server shows what the AI said. */
+  const showAnswer = async () => {
+    notifyHistory();
+    try { setSavedScan(fromServer(await openScreening(savedScan!.recordId!))); } catch (error) { toast.error(errorText(error, t)); }
+  };
 
   // Continue the analysis that a page reload interrupted.
   const [resume, setResume] = useState(false);
@@ -445,7 +450,9 @@ export function Analysis({ active, draft, onStatus, onBack, onOpenHistory }: { a
         </div>
       </section>}
 
-      {step === 4 && savedScan && <Results scan={savedScan} unsaved={unsaved} onSecondEye={secondEye} onRestart={restart} onOpenHistory={onOpenHistory} />}
+      {step === 4 && savedScan && (savedScan.hidden
+        ? <HiddenResult scan={savedScan} onReviewed={() => void showAnswer()} onSecondEye={secondEye} onRestart={restart} onOpenHistory={onOpenHistory} />
+        : <Results scan={savedScan} unsaved={unsaved} onSecondEye={secondEye} onRestart={restart} onOpenHistory={onOpenHistory} />)}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronRight, CircleHelp, FolderUp, Loader2, LogOut, PlugZap, ShieldCheck, Trash2, UsersRound, Wifi } from "lucide-react";
 import { toast } from "sonner";
+import { Switch } from "@/components/Field";
 import { DEFAULT_INFERENCE_ENDPOINT, isUsableEndpoint, readInferenceEndpoint, saveInferenceEndpoint } from "@/lib/endpoint";
 import { useI18n } from "@/lib/i18n";
 import { serverAnswers } from "@/lib/inference";
@@ -12,10 +13,6 @@ import type { TabKey } from "@/screens/tabs";
 
 function SettingRow({ icon, title, detail, children, tone = "green" }: { icon: ReactNode; title: string; detail?: ReactNode; children?: ReactNode; tone?: string }) {
   return <div className="setting"><span className={`setting__icon setting__icon--${tone}`}>{icon}</span><div className="setting__text"><strong>{title}</strong>{detail && <span>{detail}</span>}</div>{children && <div className="setting__control">{children}</div>}</div>;
-}
-
-function Switch({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch${checked ? " is-on" : ""}`} onClick={onChange}><span /></button>;
 }
 
 /** The demo sends its photos to the AI by itself. In a clinic the server does it, and there is nothing to set up here. */

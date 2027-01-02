@@ -13,14 +13,14 @@ export type SavedReview = Review & { id: string; at: string; reviewer: string };
 export type ServerScreening = {
   id: string; status: "queued" | "done" | "unreadable" | "failed"; problem: string | null; eye: "OD" | "OS"; age: number | null; notes: string;
   takenAt: string; needsDoctor: boolean | null; result: InferenceResult | null; analysisMs: number | null; imageId: string | null;
-  patient: { id: string; name: string; number: string }; author: string; mine: boolean; reviewed: boolean;
+  patient: { id: string; name: string; number: string }; author: string; mine: boolean; reviewed: boolean; hidden: boolean;
   // only when one screening is opened
-  photos?: number; analysed?: number; ahead?: number; explanation?: Explanation; recommendations?: Recommendations; retake?: boolean; video?: Patient["video"]; reviews?: SavedReview[];
+  photoId?: string | null; photos?: number; analysed?: number; ahead?: number; explanation?: Explanation; recommendations?: Recommendations; retake?: boolean; video?: Patient["video"]; reviews?: SavedReview[];
 };
 
 export function fromServer(row: ServerScreening): Patient {
   return {
-    recordId: row.id, source: "live", status: row.status, problem: row.problem ?? undefined, author: row.author, mine: row.mine, reviewed: row.reviewed, reviews: row.reviews,
+    recordId: row.id, source: "live", status: row.status, problem: row.problem ?? undefined, author: row.author, mine: row.mine, reviewed: row.reviewed, hidden: row.hidden, photo: row.photoId ? `/api/images/${row.photoId}` : undefined, reviews: row.reviews,
     patientId: row.patient.id, name: row.patient.name, id: row.patient.number, initials: profileInitials(row.patient.name), age: row.age === null ? undefined : String(row.age),
     date: "", time: "", scannedAt: row.takenAt, eye: row.eye, notes: row.notes, image: row.imageId ? `/api/images/${row.imageId}` : undefined,
     risk: row.needsDoctor ? "High risk" : "Normal", score: scoreText({ score: "—", result: row.result }), thumb: row.needsDoctor ? "fundus-amber" : "fundus-coral",

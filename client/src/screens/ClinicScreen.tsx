@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Copy, FileDown, KeyRound, Loader2, Plus, Smartphone, UserPlus } from "lucide-react";
+import { AlertCircle, Copy, EyeOff, FileDown, KeyRound, Loader2, Plus, Smartphone, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { Choice, Field } from "@/components/Field";
+import { Choice, Field, Switch } from "@/components/Field";
 import { api } from "@/lib/api";
 import type { Device } from "@/lib/devices";
 import { errorText } from "@/lib/errors";
@@ -10,7 +10,7 @@ import { useClinic, useSession, type Role } from "@/lib/session";
 
 type Member = { id: string; name: string; email: string; role: Role; active: boolean; lastLoginAt: string | null; screenings: number };
 type Invite = { id: string; email: string; role: Role; expiresAt: string };
-type Clinic = { members: Member[]; invites: Invite[]; usage: { plan: string; limit: number | null; used: number }; reviewed: number };
+type Clinic = { members: Member[]; invites: Invite[]; usage: { plan: string; limit: number | null; used: number }; reviewed: number; blindReviewed: number; blindReview: boolean };
 type Entry = { id: string; action: string; target: string | null; at: string; user: string | null };
 type Data = { clinic: Clinic; devices: Device[]; entries: Entry[] };
 type Link = { address: string; text: string };
@@ -63,7 +63,7 @@ export function ClinicScreen() {
       {failed ? <p className="note note--error" role="alert"><AlertCircle size={18} /><span>{t("authServerDown")} <button className="link-btn" onClick={() => void load()}>{t("retry")}</button></span></p> : <p className="note" role="status"><Loader2 size={18} className="spin" /></p>}
     </div>
   );
-  const { clinic: { members, invites, usage, reviewed }, devices, entries } = data;
+  const { clinic: { members, invites, usage, reviewed, blindReviewed, blindReview }, devices, entries } = data;
   const roles: Exclude<Role, "owner">[] = session.role === "owner" ? ["doctor", "nurse", "admin"] : ["doctor", "nurse"];
   const mayManage = (member: Member) => member.id !== session.id && member.role !== "owner" && (session.role === "owner" || member.role !== "admin");
   const names = new Map(members.map((member) => [member.id, member.name]));
@@ -126,6 +126,7 @@ export function ClinicScreen() {
         <div className="group__head"><h2>{t("secData")}</h2></div>
         <div className="group__body">
           <form className="field field--inset clinic-name" onSubmit={(event) => submit(event, rename)}><Field label={t("authClinicName")} required value={name} onText={setName} />{name.trim() !== session.hospital && <button className="btn btn--secondary btn--sm" type="submit" disabled={busy}>{t("save")}</button>}</form>
+          <div className="setting clinic-row"><span className="setting__icon"><EyeOff size={18} /></span><div className="setting__text"><strong>{t("blindMode")}</strong><span>{t("blindModeHelp")}{blindReviewed > 0 && ` ${t("blindCount").replace("{n}", String(blindReviewed))}`}</span></div><div className="clinic-row__do"><Switch label={t("blindMode")} checked={blindReview} disabled={busy} onChange={() => void run(() => api("PATCH", "/clinic", { blindReview: !blindReview }))} /></div></div>
           <div className="setting clinic-row"><span className="setting__icon setting__icon--violet"><FileDown size={18} /></span><div className="setting__text"><strong>{t("pilotData")}</strong><span>{t("pilotDataHelp")}</span></div><div className="clinic-row__do"><a className="btn btn--secondary btn--sm" href="/api/clinic/reviews.csv" download>{t("downloadCsv")}</a></div></div>
         </div>
       </section>

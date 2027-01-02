@@ -32,15 +32,19 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
       const plan = await db.query(
         `SELECT s.plan_id AS plan, p.monthly_analyses AS "limit", coalesce((SELECT analyses FROM usage_monthly WHERE month = date_trunc('month', now() AT TIME ZONE 'Asia/Almaty')::date), 0) AS used
          FROM subscriptions s JOIN plans p ON p.id = s.plan_id`);
-      const reviewed = await db.query(`SELECT count(DISTINCT screening_id)::int AS count FROM doctor_reviews`);
-      return { name: person.clinic, members: members.rows, invites: invites.rows, usage: plan.rows[0], reviewed: reviewed.rows[0].count };
+      const reviewed = await db.query(`SELECT count(DISTINCT screening_id)::int AS count, count(DISTINCT screening_id) FILTER (WHERE ai_hidden)::int AS blind FROM doctor_reviews`);
+      const { rows } = await db.query("SELECT blind_review FROM clinics WHERE id = $1", [person.clinicId]);
+      return { name: person.clinic, members: members.rows, invites: invites.rows, usage: plan.rows[0], reviewed: reviewed.rows[0].count, blindReviewed: reviewed.rows[0].blind, blindReview: rows[0].blind_review };
     }));
   }));
 
   router.patch("/clinic", route(async (req, res) => {
     const person = await admin(req);
-    const { name } = parse(z.object({ name: text(200) }), req.body);
-    await inScope(pool, person, async (db) => { await db.query("UPDATE clinics SET name = $1", [name]); await audit(db, req, person, "clinic.rename"); });
+    const { name, blindReview } = parse(z.object({ name: text(200).optional(), blindReview: z.boolean().optional() }), req.body);
+    await inScope(pool, person, async (db) => {
+      if (name !== undefined) { await db.query("UPDATE clinics SET name = $1 WHERE id = $2", [name, person.clinicId]); await audit(db, req, person, "clinic.rename"); }
+      if (blindReview !== undefined) { await db.query("UPDATE clinics SET blind_review = $1 WHERE id = $2", [blindReview, person.clinicId]); await audit(db, req, person, blindReview ? "clinic.blind_on" : "clinic.blind_off"); }
+    });
     res.status(204).end();
   }));
 
@@ -120,7 +124,8 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
     res.json({ entries: rows });
   }));
 
-  // The AI's numbers next to the doctors' findings, one line per screening with the newest review. No names, no notes.
+  // The AI's numbers next to the doctors' findings, one line for every doctor who judged the screening: the finding made
+  // before the AI's answer was shown, otherwise the newest one. No names, no notes.
   router.get("/clinic/reviews.csv", route(async (req, res) => {
     const person = await admin(req);
     const { rows } = await inScope(pool, person, async (db) => {
@@ -130,11 +135,11 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
            s.dr AS ai_dr, s.glaucoma AS ai_glaucoma, s.cataract AS ai_cataract,
            s.result #>> '{screening,dr,probability}' AS ai_dr_probability, s.result #>> '{dr_grade,class}' AS ai_dr_grade,
            s.result #>> '{screening,glaucoma,probability}' AS ai_glaucoma_probability, s.result #>> '{screening,cataract,probability}' AS ai_cataract_probability,
-           r.reviewer_role, r.basis, r.photo_ok, r.dr AS doctor_dr, r.dr_grade AS doctor_dr_grade, r.glaucoma AS doctor_glaucoma, r.cataract AS doctor_cataract, r.created_at AS reviewed_at
+           left(r.reviewer_id::text, 8) AS reviewer, r.reviewer_role, r.ai_hidden, r.basis, r.photo_ok, r.dr AS doctor_dr, r.dr_grade AS doctor_dr_grade, r.glaucoma AS doctor_glaucoma, r.cataract AS doctor_cataract, r.created_at AS reviewed_at
          FROM screenings s JOIN patients p ON p.id = s.patient_id
-         JOIN LATERAL (SELECT * FROM doctor_reviews WHERE screening_id = s.id ORDER BY created_at DESC LIMIT 1) r ON true
+         JOIN (SELECT DISTINCT ON (screening_id, reviewer_id) * FROM doctor_reviews ORDER BY screening_id, reviewer_id, ai_hidden DESC, created_at DESC) r ON r.screening_id = s.id
          LEFT JOIN ai_results a ON a.screening_id = s.id AND a.position = s.main_photo LEFT JOIN devices d ON d.id = s.device_id
-         WHERE s.deleted_at IS NULL ORDER BY s.taken_at`);
+         WHERE s.deleted_at IS NULL ORDER BY s.taken_at, r.created_at`);
     });
     const cell = (value: unknown) => {
       const plain = value instanceof Date ? value.toISOString() : String(value ?? "");
