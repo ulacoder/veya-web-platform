@@ -29,6 +29,6 @@ it("the function starts from separate files, and says that there is no database"
       });`);
     const { DATABASE_URL: _, ...environment } = process.env;
     const lines = execFileSync("node", ["ask.js"], { cwd: folder, env: { ...environment, VERCEL: "1" } }).toString().trim().split("\n");
-    expect(JSON.parse(lines.at(-1)!)).toEqual([{ service: "veya", database: "off", signup: "closed", realPatients: false }, 503]);
+    expect(JSON.parse(lines.at(-1)!)).toEqual([{ service: "veya", database: "off", signup: "closed", mail: false, realPatients: false }, 503]);
   } finally { await rm(folder, { recursive: true }); }
 });

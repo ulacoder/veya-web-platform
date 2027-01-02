@@ -7,6 +7,7 @@ import { email } from "./accounts.js";
 import type { Config } from "./config.js";
 import { inScope, type Db } from "./db.js";
 import { HttpError, parse, route, text } from "./http.js";
+import { language } from "./mail.js";
 import { newToken, sha256 } from "./secrets.js";
 import { audit, isAdmin, mayManage, type Person, type Role, type Sessions } from "./session.js";
 
@@ -25,7 +26,7 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
     const person = await admin(req);
     res.json(await inScope(pool, person, async (db) => {
       const members = await db.query(
-        `SELECT u.id, u.name, u.email, m.role, m.active, u.last_login_at AS "lastLoginAt",
+        `SELECT u.id, u.name, u.email, m.role, m.active, u.totp_on AS "codeOn", u.last_login_at AS "lastLoginAt",
            (SELECT count(*)::int FROM screenings s WHERE s.clinic_id = m.clinic_id AND s.created_by = m.user_id AND s.deleted_at IS NULL) AS screenings
          FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.clinic_id = $1 ORDER BY m.created_at`, [person.clinicId]);
       const invites = await db.query(`SELECT id, email, role, expires_at AS "expiresAt" FROM invites WHERE accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at`);
@@ -33,24 +34,25 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
         `SELECT s.plan_id AS plan, p.monthly_analyses AS "limit", coalesce((SELECT analyses FROM usage_monthly WHERE month = date_trunc('month', now() AT TIME ZONE 'Asia/Almaty')::date), 0) AS used
          FROM subscriptions s JOIN plans p ON p.id = s.plan_id`);
       const reviewed = await db.query(`SELECT count(DISTINCT screening_id)::int AS count, count(DISTINCT screening_id) FILTER (WHERE ai_hidden)::int AS blind FROM doctor_reviews`);
-      const { rows } = await db.query("SELECT blind_review FROM clinics WHERE id = $1", [person.clinicId]);
-      return { name: person.clinic, members: members.rows, invites: invites.rows, usage: plan.rows[0], reviewed: reviewed.rows[0].count, blindReviewed: reviewed.rows[0].blind, blindReview: rows[0].blind_review };
+      const { rows } = await db.query("SELECT blind_review, keep_years FROM clinics WHERE id = $1", [person.clinicId]);
+      return { name: person.clinic, members: members.rows, invites: invites.rows, usage: plan.rows[0], reviewed: reviewed.rows[0].count, blindReviewed: reviewed.rows[0].blind, blindReview: rows[0].blind_review, keepYears: rows[0].keep_years };
     }));
   }));
 
   router.patch("/clinic", route(async (req, res) => {
     const person = await admin(req);
-    const { name, blindReview } = parse(z.object({ name: text(200).optional(), blindReview: z.boolean().optional() }), req.body);
+    const { name, blindReview, keepYears } = parse(z.object({ name: text(200).optional(), blindReview: z.boolean().optional(), keepYears: z.number().int().min(1).max(50).nullable().optional() }), req.body);
     await inScope(pool, person, async (db) => {
       if (name !== undefined) { await db.query("UPDATE clinics SET name = $1 WHERE id = $2", [name, person.clinicId]); await audit(db, req, person, "clinic.rename"); }
       if (blindReview !== undefined) { await db.query("UPDATE clinics SET blind_review = $1 WHERE id = $2", [blindReview, person.clinicId]); await audit(db, req, person, blindReview ? "clinic.blind_on" : "clinic.blind_off"); }
+      if (keepYears !== undefined) { await db.query("UPDATE clinics SET keep_years = $1 WHERE id = $2", [keepYears, person.clinicId]); await audit(db, req, person, "clinic.keep", String(keepYears ?? "∞")); }
     });
     res.status(204).end();
   }));
 
   router.post("/clinic/invites", route(async (req, res) => {
     const person = await admin(req);
-    const body = parse(z.object({ email, role: z.enum(["admin", "doctor", "nurse"]) }), req.body);
+    const body = parse(z.object({ email, role: z.enum(["admin", "doctor", "nurse"]), language }), req.body);
     if (!mayManage(person.role, body.role)) throw new HttpError(403, "role_not_allowed");
     const token = newToken();
     await inScope(pool, person, async (db) => {
@@ -61,7 +63,7 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
         [person.clinicId, randomUUID(), body.email, body.role, sha256(token), person.userId, INVITE_DAYS]);
       await audit(db, req, person, "invite.create", body.role);
     });
-    res.status(201).json({ token, emailed: await config.mailer.invite(body.email, token) });
+    res.status(201).json({ token, emailed: await config.mailer.invite(body.email, token, person.clinic, body.language) });
   }));
 
   router.delete("/clinic/invites/:id", route(async (req, res) => {
@@ -105,6 +107,7 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
 
   router.post("/clinic/members/:id/password-reset", route(async (req, res) => {
     const person = await admin(req);
+    const body = parse(z.object({ language }), req.body ?? {});
     const token = newToken();
     const address = await inScope(pool, person, async (db) => {
       const member = await colleague(db, person, req.params.id);
@@ -114,7 +117,17 @@ export function clinicRoutes(config: Config, pool: pg.Pool, sessions: Sessions) 
       await audit(db, req, person, "member.reset", member.id);
       return member.email;
     });
-    res.status(201).json({ token, emailed: await config.mailer.passwordReset(address, token) });
+    res.status(201).json({ token, emailed: await config.mailer.passwordReset(address, token, RESET_HOURS, body.language) });
+  }));
+
+  router.delete("/clinic/members/:id/code", route(async (req, res) => {
+    const person = await admin(req);
+    await inScope(pool, person, async (db) => {
+      const { id } = await colleague(db, person, req.params.id);
+      if (!(await db.query("SELECT switch_code_off($1) AS done", [id])).rows[0].done) throw new HttpError(409, "works_elsewhere");
+      await audit(db, req, person, "member.code_off", id);
+    });
+    res.status(204).end();
   }));
 
   router.get("/clinic/audit", route(async (req, res) => {

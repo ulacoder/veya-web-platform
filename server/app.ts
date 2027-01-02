@@ -59,7 +59,7 @@ export function createApp(config: Config, nudge: Nudge = () => undefined) {
   // Not "/health": ad blockers stop requests to that address.
   api.get("/status", route(async (_req, res) => {
     const database = await databaseState();
-    res.status(database === "ok" || database === "off" ? 200 : 503).json({ service: "veya", database, signup: config.signup, realPatients: config.realPatients });
+    res.status(database === "ok" || database === "off" ? 200 : 503).json({ service: "veya", database, signup: config.signup, mail: config.mailer.on, realPatients: config.realPatients });
   }));
 
   if (pool && images) {
@@ -78,13 +78,12 @@ export function createApp(config: Config, nudge: Nudge = () => undefined) {
   api.use((_req, _res, next) => next(new HttpError(pool ? 404 : 503, pool ? "not_found" : "database_off")));
   api.use((error: Error & { status?: number; code?: string; constraint?: string }, req: Request, res: Response, _next: NextFunction) => {
     const answer = (status: number, code: string, fields?: string[]) => { res.status(status).json({ error: { code, fields, requestId: res.locals.requestId } }); };
-    if (res.headersSent) { res.end(); return; }
-    if (error instanceof HttpError) { answer(error.status, error.code, error.fields); return; }
-    if (error.code === "23505") { answer(409, error.constraint === "users_email_unique" ? "email_taken" : "conflict"); return; }
+    if (!res.headersSent && error instanceof HttpError) { answer(error.status, error.code, error.fields); return; }
+    if (!res.headersSent && error.code === "23505") { answer(409, error.constraint === "users_email_unique" ? "email_taken" : "conflict"); return; }
     if (error.status === 413) { answer(413, "too_large"); return; }
     if (error.status && error.status < 500) { answer(error.status, "invalid_request"); return; } // broken JSON
     console.error(JSON.stringify({ event: "error", id: res.locals.requestId, method: req.method, path: req.path, code: error.code, message: error.message }));
-    answer(500, "server_error");
+    if (res.headersSent) res.end(); else answer(500, "server_error");
   });
   return app;
 }

@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { createPool } from "./db.js";
 import { diskStore, s3Store, type ImageStore } from "./images.js";
-import { noMail, type Mailer } from "./mail.js";
+import { noMail, smtpMailer, type Mailer } from "./mail.js";
+import { createVault, sealedStore, type Vault } from "./vault.js";
+import type { AlertSettings } from "./watch.js";
 
 const settings = z.object({
   DATABASE_URL: z.string().optional(),
@@ -18,12 +20,24 @@ const settings = z.object({
   S3_BUCKET: z.string().optional(),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  DATA_KEY: z.string().optional(),
+  SITE_URL: z.url().default("http://localhost:3000"),
+  SMTP_URL: z.url().optional(),
+  MAIL_FROM: z.string().optional(),
+  ALERT_EMAIL: z.email().optional(),
+  ALERT_TELEGRAM_TOKEN: z.string().optional(),
+  ALERT_TELEGRAM_CHAT: z.string().optional(),
+  WATCH_BACKUPS: z.enum(["yes", "no"]).default("no"),
   VERCEL: z.string().optional(),
 });
 
 export type Config = {
   pool: ReturnType<typeof createPool> | null;
   images: ImageStore | null;
+  /** The folder with the photos, if they are on this machine: its free space is watched. */
+  imagesDir: string | null;
+  /** Without a key the photos are not encrypted and the sign-in with a code is not offered. */
+  vault: Vault | null;
   mailer: Mailer;
   signup: "code" | "open" | "closed";
   signupCode?: string;
@@ -33,17 +47,25 @@ export type Config = {
   realPatients: boolean;
   secureCookies: boolean;
   trustProxy: boolean;
+  alerts: AlertSettings;
+  watchBackups: boolean;
 };
 
 export function readConfig(environment = process.env): Config {
   const env = settings.parse(Object.fromEntries(Object.entries(environment).filter(([, value]) => value !== "")));
   const onVercel = Boolean(env.VERCEL);
   const { S3_ENDPOINT: endpoint, S3_REGION: region, S3_BUCKET: bucket, S3_ACCESS_KEY_ID: accessKeyId, S3_SECRET_ACCESS_KEY: secretAccessKey } = env;
+  if (env.DATA_IN_KAZAKHSTAN === "yes" && !env.DATA_KEY) throw new Error("Photos of real patients must be encrypted: set DATA_KEY (openssl rand -hex 32).");
+  const site = env.SITE_URL.replace(/\/$/, "");
+  const vault = env.DATA_KEY ? createVault(env.DATA_KEY) : null;
   const s3 = endpoint && bucket && accessKeyId && secretAccessKey ? s3Store({ endpoint, region, bucket, accessKeyId, secretAccessKey }) : null;
+  const store = s3 ?? (onVercel ? null : diskStore(env.IMAGES_DIR)); // Vercel has no lasting disk
   return {
     pool: env.DATABASE_URL ? createPool(env.DATABASE_URL, onVercel ? 2 : 10) : null,
-    images: s3 ?? (onVercel ? null : diskStore(env.IMAGES_DIR)), // Vercel has no lasting disk
-    mailer: noMail,
+    images: store && vault ? sealedStore(store, vault) : store,
+    imagesDir: s3 || onVercel ? null : env.IMAGES_DIR,
+    vault,
+    mailer: env.SMTP_URL ? smtpMailer({ url: env.SMTP_URL, from: env.MAIL_FROM ?? "Veya <no-reply@localhost>", site }) : noMail,
     signup: env.SIGNUP === "code" && !env.SIGNUP_CODE ? "closed" : env.SIGNUP,
     signupCode: env.SIGNUP_CODE,
     aiUrl: env.AI_URL,
@@ -51,5 +73,7 @@ export function readConfig(environment = process.env): Config {
     realPatients: env.DATA_IN_KAZAKHSTAN === "yes" && !onVercel && !/\.onrender\.com$/.test(new URL(env.AI_URL).hostname),
     secureCookies: env.COOKIE_SECURE === "true",
     trustProxy: onVercel || env.TRUST_PROXY === "true",
+    alerts: { site, email: env.ALERT_EMAIL, telegram: env.ALERT_TELEGRAM_TOKEN && env.ALERT_TELEGRAM_CHAT ? { token: env.ALERT_TELEGRAM_TOKEN, chat: env.ALERT_TELEGRAM_CHAT } : undefined },
+    watchBackups: env.WATCH_BACKUPS === "yes",
   };
 }

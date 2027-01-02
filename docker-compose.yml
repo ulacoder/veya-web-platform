@@ -8,6 +8,14 @@ x-app: &app
     IMAGES_DIR: /data/images
     AI_URL: http://ai:8000
     DATA_IN_KAZAKHSTAN: ${DATA_IN_KAZAKHSTAN:-no}
+    DATA_KEY: ${DATA_KEY:-}
+    SITE_URL: https://${DOMAIN:-localhost}
+    SMTP_URL: ${SMTP_URL:-}
+    MAIL_FROM: ${MAIL_FROM:-}
+    ALERT_EMAIL: ${ALERT_EMAIL:-}
+    ALERT_TELEGRAM_TOKEN: ${ALERT_TELEGRAM_TOKEN:-}
+    ALERT_TELEGRAM_CHAT: ${ALERT_TELEGRAM_CHAT:-}
+    WATCH_BACKUPS: "yes"
   volumes: ["images:/data/images"]
   depends_on:
     migrate: { condition: service_completed_successfully }
@@ -32,10 +40,11 @@ services:
     build: .
     image: veya-platform
     command: ["node", "dist/cli.js", "migrate"]
-    environment: &owner
+    environment:
+      <<: *env
       OWNER_DATABASE_URL: postgres://veya:${DB_PASSWORD:?run scripts/setup.sh first}@db:5432/veya
       APP_DB_PASSWORD: ${APP_DB_PASSWORD}
-      SITE_URL: https://${DOMAIN:-localhost}
+    volumes: ["images:/data/images"]
     depends_on:
       db: { condition: service_healthy }
   db:
@@ -53,9 +62,13 @@ services:
     restart: unless-stopped
   # Every day: the database and the photos into ./backups. Copy that folder to another machine as well.
   backup:
-    image: postgres:16-alpine
+    build:
+      context: ./scripts
+      dockerfile_inline: |
+        FROM postgres:16-alpine
+        RUN apk add --no-cache openssl
     restart: unless-stopped
-    environment: { PGHOST: db, PGUSER: veya, PGDATABASE: veya, PGPASSWORD: "${DB_PASSWORD}", IMAGES_DIR: /images, BACKUP_DIR: /backups }
+    environment: { PGHOST: db, PGUSER: veya, PGDATABASE: veya, PGPASSWORD: "${DB_PASSWORD}", DATA_KEY: "${DATA_KEY:-}", IMAGES_DIR: /images, BACKUP_DIR: /backups }
     volumes: ["images:/images:ro", "./backups:/backups", "./scripts/backup.sh:/backup.sh:ro"]
     depends_on:
       db: { condition: service_healthy }

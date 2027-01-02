@@ -34,14 +34,14 @@ describe.skipIf(!ADMIN_URL)("migrations", () => {
       INSERT INTO veya.patients (clinic_id, id, number, name) VALUES ('${clinic}', '${patient}', 'VE-1', 'P');
       INSERT INTO veya.screenings (clinic_id, id, patient_id, created_by, source, eye, language, photo_count, taken_at) VALUES ('${clinic}', '${screening}', '${patient}', '${user}', 'app', 'OD', 'ru', 1, now());
       INSERT INTO veya.ai_results (clinic_id, screening_id, position, model, model_version, thresholds, raw, duration_ms) VALUES ('${clinic}', '${screening}', 0, 'm', 'v', '{}', '{}', 1);`);
-    expect(await migrate(owner, all)).toEqual(["004_plans_and_usage.sql", "005_blind_review.sql"]);
+    expect(await migrate(owner, all)).toEqual(["004_plans_and_usage.sql", "005_blind_review.sql", "006_protection.sql"]);
     expect((await owner.query("SELECT s.plan_id, u.analyses, c.name FROM veya.clinics c JOIN veya.subscriptions s ON s.clinic_id = c.id JOIN veya.usage_monthly u ON u.clinic_id = c.id")).rows).toEqual([{ plan_id: "pilot", analyses: 1, name: "Old clinic" }]);
   });
 
   it("leave nothing behind when one of them fails", async () => {
     const { owner } = await fresh();
     const all = await readMigrations();
-    await expect(migrate(owner, [...all, { id: 6, name: "006_broken.sql", sql: "CREATE TABLE half (id int); SELECT broken", checksum: "x" }])).rejects.toThrow();
+    await expect(migrate(owner, [...all, { id: 7, name: "007_broken.sql", sql: "CREATE TABLE half (id int); SELECT broken", checksum: "x" }])).rejects.toThrow();
     expect((await owner.query("SELECT to_regnamespace('veya') AS schema")).rows[0].schema).toBeNull();
   });
 
@@ -99,7 +99,7 @@ describe.skipIf(!ADMIN_URL)("row level security", () => {
 
   it("covers every table that belongs to a clinic", async () => {
     const { rows } = await database.owner.query("SELECT relname FROM pg_class WHERE relnamespace = 'veya'::regnamespace AND relkind = 'r' AND NOT relrowsecurity ORDER BY 1");
-    expect(rows.map((row) => row.relname)).toEqual(["login_attempts", "plans", "schema_migrations"]); // nothing of a clinic in these
+    expect(rows.map((row) => row.relname)).toEqual(["heartbeats", "login_attempts", "plans", "schema_migrations"]); // nothing of a clinic in these
   });
 
   it.each(TABLES)("%s: a clinic reads its own rows only, and without a clinic there are none", async (table) => {

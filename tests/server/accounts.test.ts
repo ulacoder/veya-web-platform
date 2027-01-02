@@ -7,7 +7,7 @@ describe.skipIf(!ADMIN_URL)("accounts", () => {
   afterAll(() => veya.stop());
 
   it("says what the page has to know before the sign-in", async () => {
-    expect((await veya.browser().call("GET", "/status")).body).toEqual({ service: "veya", database: "ok", signup: "code", realPatients: true });
+    expect((await veya.browser().call("GET", "/status")).body).toEqual({ service: "veya", database: "ok", signup: "code", mail: false, realPatients: true });
   });
 
   it("registers a clinic only with the right code, and an email only once", async () => {

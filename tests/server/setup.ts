@@ -12,6 +12,7 @@ import type { Config } from "../../server/config";
 import { createPool } from "../../server/db";
 import { diskStore } from "../../server/images";
 import { noMail } from "../../server/mail";
+import { createVault, sealedStore } from "../../server/vault";
 import { migrate, readMigrations } from "../../server/migrate";
 import { processNext } from "../../server/queue";
 import { response } from "../fixtures";
@@ -19,6 +20,7 @@ import { response } from "../fixtures";
 /** A superuser of a throwaway PostgreSQL 16, for example postgres://postgres@127.0.0.1:5432/postgres */
 export const ADMIN_URL = process.env.TEST_DATABASE_URL;
 export const PASSWORD = "long-password-1";
+export const DATA_KEY = "ab".repeat(32);
 /** 8×8 pixels of the colour of a retina. */
 export const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCGiiivPPVP/9k=", "base64");
 const HEATMAP = `data:image/jpeg;base64,${JPEG.toString("base64")}`;
@@ -85,7 +87,8 @@ export async function startVeya(settings: Partial<Config> = {}, site?: string) {
     });
   });
   const aiUrl = await listen(aiServer);
-  const config: Config = { pool, images: diskStore(folder), mailer: noMail, signup: "code", signupCode: "secret-code", aiUrl, aiParallel: 1, realPatients: true, secureCookies: true, trustProxy: true, ...settings };
+  const vault = createVault(DATA_KEY);
+  const config: Config = { pool, images: sealedStore(diskStore(folder), vault), imagesDir: folder, vault, alerts: { site: "http://localhost" }, watchBackups: false, mailer: noMail, signup: "code", signupCode: "secret-code", aiUrl, aiParallel: 1, realPatients: true, secureCookies: true, trustProxy: true, ...settings };
   const app = createApp(config);
   if (site) app.use(express.static(site)).get("*", (_req, res) => { res.sendFile(path.join(site, "index.html")); });
   const web = createServer(app);

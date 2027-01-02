@@ -61,7 +61,7 @@ describe("where photos are kept", () => {
 
 describe("real patients are allowed only when the data stays in Kazakhstan", () => {
   const allowed = (settings: Record<string, string>) => readConfig(settings as NodeJS.ProcessEnv).realPatients;
-  const home = { DATA_IN_KAZAKHSTAN: "yes", AI_URL: "http://ai:8000" };
+  const home = { DATA_IN_KAZAKHSTAN: "yes", AI_URL: "http://ai:8000", DATA_KEY: "ab".repeat(32) };
   it.each([
     [home, true],
     [{ AI_URL: "http://ai:8000" }, false],

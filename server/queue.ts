@@ -13,7 +13,7 @@ const REFUSED_ATTEMPTS = 2;
 
 export const enqueue = (db: Db, clinicId: string, screeningId: string) => db.query(
   `INSERT INTO analysis_jobs (clinic_id, screening_id) VALUES ($1, $2)
-   ON CONFLICT (clinic_id, screening_id) DO UPDATE SET state = 'waiting', attempts = 0, run_after = now(), last_error = NULL WHERE analysis_jobs.state = 'failed'`, [clinicId, screeningId]);
+   ON CONFLICT (clinic_id, screening_id) DO UPDATE SET state = 'waiting', attempts = 0, run_after = now(), created_at = now(), last_error = NULL WHERE analysis_jobs.state = 'failed'`, [clinicId, screeningId]);
 
 /** Takes one job from the queue and finishes it. Returns false when there is nothing to do now. */
 export async function processNext({ pool, images, ai, parallel }: QueueTools): Promise<boolean> {
@@ -65,10 +65,10 @@ export async function processNext({ pool, images, ai, parallel }: QueueTools): P
 
 const KEEP_DELETED_DAYS = 30;
 
-/** Once a day: old sign-ins, and screenings that were deleted a month ago, now for good with their photos. */
+/** Once a day: old sign-ins, screenings a clinic no longer keeps, and screenings that were deleted a month ago, now for good with their photos. */
 export async function cleanUp(pool: pg.Pool, images: ImageStore): Promise<number> {
   const old = await inScope(pool, {}, async (db) => {
-    await db.query("SELECT remove_expired_logins()");
+    await db.query("SELECT remove_expired_logins(), expire_screenings()");
     return (await db.query("SELECT * FROM screenings_to_remove($1)", [KEEP_DELETED_DAYS])).rows;
   });
   for (const { clinic_id: clinicId, id } of old) {
