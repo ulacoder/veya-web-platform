@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { WifiOff } from "lucide-react";
 import { LanguageSwitcher, LogoMark, Wordmark } from "@/components/Brand";
 import { HelpSheet } from "@/components/HelpSheet";
 import { PatientDrawer } from "@/components/PatientDrawer";
@@ -28,6 +29,16 @@ const remember = (place: Place, how: "pushState" | "replaceState") => window.his
 
 const SEND_EVERY_MS = 30_000;
 
+function useOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const look = () => setOnline(navigator.onLine !== false);
+    window.addEventListener("online", look); window.addEventListener("offline", look);
+    return () => { window.removeEventListener("online", look); window.removeEventListener("offline", look); };
+  }, []);
+  return online;
+}
+
 /** The signed-in part of the app: the menu and the screens. A new session gets a new Shell. */
 export function Shell() {
   const { t } = useI18n();
@@ -40,6 +51,7 @@ export function Shell() {
   const analysisStatus = useRef<AnalysisStatus>("idle");
   const reportStatus = useCallback((status: AnalysisStatus) => { analysisStatus.current = status; }, []);
   const typing = useTyping();
+  const online = useOnline();
   const pressedNav = useRef<TabKey | null>(null);
 
   // An analysis that a page reload interrupted goes on with the same patient and photo.
@@ -108,6 +120,7 @@ export function Shell() {
         <div className="appbar__end">{demo && <span className="tag tag--demo">{t("demo")}</span>}<LanguageSwitcher /><button className="avatar" onClick={() => openTab("profile")} aria-label={t("profile")}>{initials}</button></div>
       </header>
       <main className="main" id="main" tabIndex={-1}>
+        {!online && session.mode === "clinic" && <p className="note note--warn offline-note" role="status"><WifiOff size={18} />{t("offlineNow")}</p>}
         {activeTab === "dashboard" && <Dashboard showDemo={showDemo} onStart={startScreening} onTab={openTab} onSelect={openPatient} onHelp={openHelp} />}
         {analysis.open && <div hidden={activeTab !== "analysis"}><Analysis key={analysis.key} active={activeTab === "analysis"} draft={analysis.draft} onStatus={reportStatus} onBack={() => openTab("dashboard")} onOpenHistory={() => openTab("history")} /></div>}
         {activeTab === "history" && <HistoryScreen showDemo={showDemo} onSelect={openPatient} />}

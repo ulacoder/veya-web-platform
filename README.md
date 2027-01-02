@@ -16,10 +16,15 @@ sh scripts/setup.sh
 
 Новая версия: `git pull && docker compose up -d --build`. Миграции применятся сами.
 
-Владелец клиники забыл пароль:
+**Сохраните `DATA_KEY` из `.env` отдельно от сервера.** Им зашифрованы снимки и копии, без него их не открыть никому.
+
+Письма со ссылками и сообщения о сбоях в Telegram или на почту включаются в `.env`: `SMTP_URL`, `ALERT_TELEGRAM_TOKEN` и соседние строки, пояснения в `.env.example`.
+
+Владелец клиники забыл пароль или потерял телефон с кодами:
 
 ```bash
 docker compose run --rm migrate node dist/cli.js reset-link owner@clinic.kz
+docker compose run --rm migrate node dist/cli.js code-off owner@clinic.kz
 ```
 
 ## Резервная копия
@@ -28,7 +33,7 @@ docker compose run --rm migrate node dist/cli.js reset-link owner@clinic.kz
 
 ```bash
 docker compose up -d db
-docker compose run --rm -v "$PWD/scripts/restore.sh:/restore.sh:ro" -v "$(basename "$PWD")_images:/restored" -e IMAGES_DIR=/restored backup sh /restore.sh /backups/ФАЙЛ.dump
+docker compose run --rm -v "$PWD/scripts/restore.sh:/restore.sh:ro" -v "$(basename "$PWD")_images:/restored" -e IMAGES_DIR=/restored backup sh /restore.sh /backups/ФАЙЛ.dump.enc
 docker compose up -d
 ```
 

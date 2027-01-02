@@ -2,12 +2,14 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { codeAt } from "../../server/code";
 import { response } from "../fixtures";
 import { ADMIN_URL, PASSWORD, startVeya, type Veya } from "../server/setup";
 
 // The whole way through the product in real browsers: a clinic, a doctor, a nurse, a patient, a photo, an answer.
 const SITE = path.resolve(import.meta.dirname, "../../dist/public");
 const PHOTO = path.resolve(import.meta.dirname, "drawn-eye.jpg"); // a drawing, not a patient
+const fromBase32 = (text: string) => Buffer.from((text.split("").map((letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter).toString(2).padStart(5, "0")).join("").match(/.{8}/g) ?? []).map((byte) => parseInt(byte, 2)));
 const PICTURES = process.env.PICTURES_DIR; // set it to keep pictures of the screens
 
 describe.skipIf(!ADMIN_URL)("a clinic", () => {
@@ -217,6 +219,84 @@ describe.skipIf(!ADMIN_URL)("a clinic", () => {
     await owner.locator('[role="switch"][aria-checked="false"]').waitFor();
   });
 
+  it("the page opens without a connection, and what was made then is sent later", async () => {
+    const nurse = await open(nursePhone);
+    await nurse.waitForFunction(() => navigator.serviceWorker.ready.then(() => Boolean(navigator.serviceWorker.controller)));
+    await nurse.close();
+    await nursePhone.setOffline(true);
+    const again = await open(nursePhone);
+    await again.getByText("Нет связи. Новые скрининги").waitFor();
+    expect(await again.evaluate(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+    await picture(again, "Защита 1 — страница открылась без интернета");
+    await screen(again, "Из Аула");
+    await again.getByText("Скрининг сохранён на этом устройстве").waitFor();
+    await again.close(); // and the phone is switched off
+    await nursePhone.setOffline(false);
+    const online = await open(nursePhone);
+    await menu(online, "history");
+    await row(online, "Из Аула").filter({ hasText: "Анализируется" }).waitFor();
+    await veya.work();
+    await row(online, "Из Аула").filter({ hasText: "Норма" }).waitFor();
+  });
+
+  it("the doctor switches on the code and signs in with it", async () => {
+    await doctor.reload();
+    await menu(doctor, "profile");
+    await button(doctor, "Включить").click();
+    const panel = doctor.locator(".sign-in-code");
+    await panel.getByLabel("Текущий пароль").fill(PASSWORD);
+    await button(doctor, "Дальше").click();
+    await panel.getByRole("img", { name: "QR-код для приложения" }).waitFor();
+    await panel.scrollIntoViewIfNeeded();
+    const secret = (await panel.locator("code").innerText()).replaceAll(" ", "");
+    const code = (shift: number) => codeAt(fromBase32(secret), Math.floor(Date.now() / 30_000) + shift);
+    await picture(doctor, "Защита 2 — вход с кодом, QR");
+    await panel.getByLabel("6 цифр из приложения").fill(code(-1));
+    await button(doctor, "Включить").click();
+    await panel.getByText("Сохраните запасные коды").waitFor();
+    expect(await panel.locator(".spare-codes li").count()).toBe(8);
+    await picture(doctor, "Защита 3 — запасные коды");
+    await button(doctor, "Я сохранил").click();
+
+    await button(doctor, "Выйти").click();
+    await doctor.getByLabel("Email").fill("doctor@zharyq.kz");
+    await doctor.getByLabel("Пароль").fill(PASSWORD);
+    await button(doctor, "Войти").click();
+    await doctor.getByLabel("Код из приложения или запасной").fill("000000");
+    await button(doctor, "Войти").click();
+    await doctor.getByText("Код не подошёл").waitFor();
+    await picture(doctor, "Защита 4 — после пароля нужен код");
+    await doctor.getByLabel("Код из приложения или запасной").fill(code(0));
+    await button(doctor, "Войти").click();
+    await doctor.getByRole("heading", { name: "Скрининг сетчатки прямо на приёме" }).waitFor();
+  });
+
+  it("the owner sets how long screenings are kept, removes a patient and gives the clinic away", async () => {
+    await owner.reload();
+    await menu(owner, "clinic");
+    await owner.getByLabel("Сколько хранить скрининги").selectOption("5");
+    await owner.getByText("Изменён срок хранения").first().waitFor();
+    await menu(owner, "history");
+    await row(owner, "Из Аула").click();
+    await button(owner, "Удалить пациента").click();
+    await owner.getByText("Пациент удалён").waitFor();
+    await row(owner, "Из Аула").waitFor({ state: "detached" });
+    await menu(owner, "clinic");
+    const line = owner.locator(".clinic-row").filter({ hasText: "doctor@zharyq.kz" });
+    await line.getByText(", вход с кодом").waitFor();
+    await line.getByLabel("Роль").selectOption("admin");
+    await line.getByRole("button", { name: "Сделать владельцем" }).click();
+    await line.getByLabel("Текущий пароль").fill(PASSWORD);
+    await line.scrollIntoViewIfNeeded();
+    await picture(owner, "Защита 5 — новый владелец клиники");
+    await line.getByRole("button", { name: "Сделать владельцем" }).last().click();
+    await owner.getByText("У клиники новый владелец").waitFor();
+    await owner.getByLabel("Сколько хранить скрининги").scrollIntoViewIfNeeded();
+    await picture(owner, "Защита 6 — срок хранения");
+    const { rows } = await veya.database.owner.query("SELECT u.email, m.role FROM veya.memberships m JOIN veya.users u ON u.id = m.user_id WHERE m.role IN ('owner', 'admin') ORDER BY 1");
+    expect(rows).toEqual([{ email: "doctor@zharyq.kz", role: "owner" }, { email: "owner@zharyq.kz", role: "admin" }]);
+  });
+
   it("another clinic sees nothing of it, also with the exact addresses", async () => {
     const stranger = await open(await device("desk"));
     await button(stranger, "Зарегистрировать клинику").click();
@@ -251,7 +331,7 @@ describe.skipIf(!ADMIN_URL)("a clinic", () => {
       localStorage.setItem("veya_mock_users", JSON.stringify([{ id: "old", name: "Старый профиль", email: "a@b.c", password: "x", hospital: "H" }]));
       localStorage.setItem("veya_scan_history_old", JSON.stringify([{ recordId: "local-1", name: "Из браузера", id: "VE-77", date: "", time: "", scannedAt: "2026-12-10T08:00:00.000Z", risk: "Normal", score: "", eye: "OS", initials: "", thumb: "fundus-coral", source: "live", result }]));
     }, response().result);
-    await page.getByLabel("Email").fill("doctor@zharyq.kz");
+    await page.getByLabel("Email").fill("owner@zharyq.kz");
     await page.getByLabel("Пароль").fill(PASSWORD);
     await button(page, "Войти").click();
     await menu(page, "settings");

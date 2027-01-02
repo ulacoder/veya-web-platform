@@ -7,6 +7,8 @@ import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
 import "./index.css";
 
+if (import.meta.env.PROD) void navigator.serviceWorker?.register("/offline.js").catch(() => undefined); // a private window may refuse
+
 createRoot(document.getElementById("root")!).render(
   <>
     <ErrorBoundary>

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Building2, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { Field } from "@/components/Field";
+import { SignInCode } from "@/components/SignInCode";
 import { api } from "@/lib/api";
 import { readDevice, saveDevice, type Device } from "@/lib/devices";
 import { errorText } from "@/lib/errors";
@@ -78,7 +79,7 @@ export function ProfileScreen({ onTab, onLogout }: { onTab: (tab: TabKey) => voi
           <div className="form__actions"><button className="btn btn--primary" type="submit">{t("save")}</button><button className="btn btn--ghost" type="button" onClick={onLogout}><LogOut size={17} />{t(clinic ? "logout" : "leaveDemo")}</button></div>
         </form>
       </section>
-      {clinic && <section className="panel profile"><ClinicOptions /><PasswordForm /></section>}
+      {clinic && <section className="panel profile"><ClinicOptions /><PasswordForm /><SignInCode /></section>}
       {isAdmin(session) && <button className="btn btn--secondary btn--block" onClick={() => onTab("clinic")}><Building2 size={18} />{t("manageClinic")}</button>}
     </div>
   );

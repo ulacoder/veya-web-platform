@@ -494,6 +494,13 @@ img, svg { display: block; }
 .clinic-name .field { flex: 1; }
 .clinic-link { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; padding: 16px; border: 1px solid var(--ok-line); border-radius: var(--radius); background: var(--ok-bg); }
 .clinic-link > div { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 200px; font-size: 14.5px; }
+.sign-in-code .setting { min-height: 0; padding: 0; }
+.qr { width: min(220px, 70vw); margin: 0 auto; border-radius: var(--radius-sm); background: #fff; }
+.steps-list { display: grid; gap: 6px; padding-left: 20px; list-style: decimal; font-size: 14.5px; }
+.spare-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.spare-codes code, .sign-in-code .field__help code { font-size: 15px; user-select: all; }
+.offline-note { margin-bottom: 16px; }
+.clinic-row > .form { flex-basis: 100%; }
 .clinic-link code { font-size: 13.5px; overflow-wrap: anywhere; user-select: all; }
 .clinic-log ol { max-height: 420px; margin-top: 10px; overflow-y: auto; }
 .clinic-log li { display: grid; grid-template-columns: 112px 1fr; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14.5px; }

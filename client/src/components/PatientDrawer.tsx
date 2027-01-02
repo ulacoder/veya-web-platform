@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CircleCheck, Download, EyeOff, Info, Loader2, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
+import { AlertCircle, CircleCheck, Download, EyeOff, Info, Loader2, RotateCcw, Trash2, TriangleAlert, UserX } from "lucide-react";
 import { toast } from "sonner";
 import { ExplanationCard, RecommendationCard } from "@/components/Explanation";
 import { MetricsCard } from "@/components/MetricsCard";
@@ -22,20 +22,25 @@ function useFullScan(row: Patient, clinic: boolean) {
   const read = useCallback(() => openScreening(row.recordId!).then((full) => setScan(fromServer(full)), () => undefined), [row.recordId]);
   useEffect(() => { if (onServer) { void read(); void api("POST", `/screenings/${row.recordId}/opened`).catch(() => undefined); } }, [onServer, read]);
   useEffect(() => { if (scan.status !== "queued") return; const timer = setInterval(() => void read(), 4_000); return () => clearInterval(timer); }, [scan.status, read]);
-  return { scan, read };
+  return { scan, read, onServer };
 }
 
 export function PatientDrawer({ patient: row, onClose }: { patient: Patient; onClose: () => void }) {
   const { language, t } = useI18n();
   const { session } = useSession();
   const clinic = session.mode === "clinic";
-  const { scan: patient, read } = useFullScan(row, clinic);
+  const { scan: patient, read, onServer } = useFullScan(row, clinic);
   const { exporting, exportReport } = useReportExport();
   const analysis = interpret(patient.result, t);
   const status = unfinished(patient);
   const remove = async () => {
     if (!window.confirm(t("deleteOneConfirm"))) return;
     if (await removeScan(patient, session)) { toast.success(t("deleted")); onClose(); } else toast.error(t("deleteFailed"));
+  };
+  // The patient took the consent back.
+  const removePatient = async () => {
+    if (!window.confirm(t("patientDeleteConfirm").replace("{name}", patient.name))) return;
+    try { await api("DELETE", `/patients/${patient.patientId}`); toast.success(t("patientDeleted")); notifyHistory(); onClose(); } catch (error) { toast.error(errorText(error, t)); }
   };
   const analyseAgain = async () => {
     try { await api("POST", `/screenings/${patient.recordId}/analyse`); await read(); notifyHistory(); } catch (error) { toast.error(errorText(error, t)); }
@@ -76,6 +81,7 @@ export function PatientDrawer({ patient: row, onClose }: { patient: Patient; onC
         {status === "failed" && <button className="btn btn--primary btn--block" onClick={() => void analyseAgain()}><RotateCcw size={18} />{t("analyseAgain")}</button>}
         {!status && <button className="btn btn--primary btn--block" onClick={() => void exportReport(patient)} disabled={exporting}>{exporting ? <Loader2 size={18} className="spin" /> : <Download size={18} />}{exporting ? t("exporting") : t("exportReport")}</button>}
         {patient.source === "live" && (!clinic || patient.mine || isAdmin(session)) && <button className="btn btn--ghost-danger btn--block" onClick={() => void remove()}><Trash2 size={17} />{t("deleteOne")}</button>}
+        {onServer && isAdmin(session) && <button className="btn btn--ghost-danger btn--block" onClick={() => void removePatient()}><UserX size={17} />{t("patientDelete")}</button>}
       </div>
     </Sheet>
   );

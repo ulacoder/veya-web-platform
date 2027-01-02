@@ -45,10 +45,11 @@ jobs:
       - name: Back up, lose the database, restore
         run: |
           docker compose run --rm backup sh /backup.sh
+          head -c 8 "$(ls -t backups/*.dump.enc | head -1)" | grep -q Salted__
           docker compose stop web worker
           docker compose exec -T db psql -U veya -c 'DROP SCHEMA veya CASCADE'
           docker compose run --rm -v "$PWD/scripts/restore.sh:/restore.sh:ro" -v "$(basename "$PWD")_images:/restored" -e IMAGES_DIR=/restored backup \
-            sh -c 'sh /restore.sh "$(ls -t /backups/*.dump | head -1)"'
+            sh -c 'sh /restore.sh "$(ls -t /backups/*.dump.enc | head -1)"'
           docker compose run --rm migrate
           docker compose up -d --wait web
           curl -sfk --retry 10 --retry-all-errors https://localhost:8443/api/session -H 'X-Veya: 1' -H 'Content-Type: application/json' \

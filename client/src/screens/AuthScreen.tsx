@@ -3,7 +3,7 @@ import { AlertCircle, CircleCheck, FlaskConical, Info } from "lucide-react";
 import { LanguageSwitcher, LogoMark, Wordmark } from "@/components/Brand";
 import { Field } from "@/components/Field";
 import { FundusArt } from "@/components/FundusArt";
-import { api, readStatus, type ServerStatus } from "@/lib/api";
+import { api, ApiError, readStatus, type ServerStatus } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { hashPassword, readProfiles } from "@/lib/profiles";
@@ -11,15 +11,15 @@ import { openDemo, toSession, type Role, type Session, type SessionAnswer } from
 
 /** A link from an administrator: /invite#token or /reset#token. The part after "#" never reaches a server's log. */
 export type AuthLink = { kind: "invite" | "reset"; token: string };
-type Mode = "login" | "register" | AuthLink["kind"];
+type Mode = "login" | "register" | "forgot" | AuthLink["kind"];
 type Invite = { clinic: string; email: string; role: Role; hasAccount: boolean };
 
-const EMPTY = { clinic: "", name: "", email: "", password: "", code: "" };
-const TITLES = { login: "authTitle", register: "authRegisterTitle", invite: "authInviteTitle", reset: "authResetTitle" };
-const SUBMIT = { login: "authSignIn", register: "authRegister", invite: "authJoin", reset: "save" };
+const EMPTY = { clinic: "", name: "", email: "", password: "", code: "", phoneCode: "" };
+const TITLES = { login: "authTitle", register: "authRegisterTitle", forgot: "authForgot", invite: "authInviteTitle", reset: "authResetTitle" };
+const SUBMIT = { login: "authSignIn", register: "authRegister", forgot: "authSendLink", invite: "authJoin", reset: "save" };
 
 export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSession: (session: Session) => void }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [mode, setMode] = useState<Mode>(link?.kind ?? "login");
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
@@ -27,8 +27,9 @@ export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSessi
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [askCode, setAskCode] = useState(false); // the password was right, and this person also signs in with a code
   const field = (key: keyof typeof EMPTY) => ({ value: form[key], onText: (value: string) => setForm((now) => ({ ...now, [key]: value })), required: true });
-  const switchTo = (next: Mode) => { setMode(next); setError(""); setNotice(""); setForm((now) => ({ ...now, password: "" })); };
+  const switchTo = (next: Mode) => { setMode(next); setError(""); setNotice(""); setAskCode(false); setForm((now) => ({ ...now, password: "", phoneCode: "" })); };
 
   const checkServer = () => { setStatus(null); void readStatus().then(setStatus); };
   useEffect(checkServer, []);
@@ -38,7 +39,13 @@ export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSessi
   }, [link]);
 
   const run = async () => {
-    const { clinic, name, email, password, code } = form;
+    const { clinic, name, email, password, code, phoneCode } = form;
+    if (mode === "forgot") {
+      await api("POST", "/password-resets", { email, language });
+      switchTo("login");
+      setNotice(t("authLinkSent").replace("{email}", email));
+      return;
+    }
     if (mode === "reset") {
       const done = await api<{ email: string }>("POST", "/password-resets/use", { token: link!.token, password });
       switchTo("login");
@@ -52,21 +59,25 @@ export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSessi
       if (profile) onSession(openDemo(profile)); else setError(t("err_wrong_credentials"));
       return;
     }
-    const answer = mode === "login" ? await api<SessionAnswer>("POST", "/session", { email, password })
+    const answer = mode === "login" ? await api<SessionAnswer>("POST", "/session", { email, password, code: phoneCode })
       : mode === "register" ? await api<SessionAnswer>("POST", "/clinics", { clinic, name, email, password, code })
-      : await api<SessionAnswer>("POST", "/invites/accept", { token: link!.token, password, ...(invite!.hasAccount ? {} : { name }) });
+      : await api<SessionAnswer>("POST", "/invites/accept", { token: link!.token, password, code: phoneCode, ...(invite!.hasAccount ? {} : { name }) });
     onSession(toSession(answer));
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true); setError(""); setNotice("");
-    try { await run(); } catch (reason) { setError(errorText(reason, t)); } finally { setBusy(false); }
+    try { await run(); } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "code_required") setAskCode(true); else setError(errorText(reason, t));
+    } finally { setBusy(false); }
   };
 
   const newPassword = <Field label={t("authPassword")} help={t("authPasswordHelp")} type="password" autoComplete="new-password" minLength={10} {...field("password")} />;
   const oldPassword = <Field label={t("authPassword")} type="password" autoComplete="current-password" {...field("password")} />;
+  const phoneCode = askCode && <Field label={t("codeOrSpare")} help={t("codeWhere")} autoComplete="one-time-code" autoFocus {...field("phoneCode")} />;
   const fields: Record<Mode, ReactNode> = {
-    login: <><Field label="Email" type="email" autoComplete="email" {...field("email")} />{oldPassword}</>,
+    login: <><Field label="Email" type="email" autoComplete="email" {...field("email")} />{oldPassword}{phoneCode}</>,
+    forgot: <Field label="Email" type="email" autoComplete="email" {...field("email")} />,
     register: <>
       <Field label={t("authClinicName")} autoComplete="organization" {...field("clinic")} />
       <Field label={t("authYourName")} autoComplete="name" {...field("name")} />
@@ -74,12 +85,12 @@ export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSessi
       {newPassword}
       {status?.signup === "code" && <Field label={t("authCode")} help={t("authCodeHelp")} autoComplete="off" {...field("code")} />}
     </>,
-    invite: invite && <><Field label="Email" value={invite.email} disabled autoComplete="email" />{invite.hasAccount ? oldPassword : <><Field label={t("authYourName")} autoComplete="name" {...field("name")} />{newPassword}</>}</>,
+    invite: invite && <><Field label="Email" value={invite.email} disabled autoComplete="email" />{invite.hasAccount ? <>{oldPassword}{phoneCode}</> : <><Field label={t("authYourName")} autoComplete="name" {...field("name")} />{newPassword}</>}</>,
     reset: newPassword,
   };
   const lead = mode === "register" ? t("authRegisterText")
     : mode === "invite" ? invite && `${t("authInviteText").replace("{clinic}", invite.clinic).replace("{role}", t(`role_${invite.role}`).toLowerCase())} ${invite.hasAccount ? t("authInviteKnown") : ""}`
-    : mode === "login" ? t("authSubtitle") : "";
+    : mode === "login" ? t("authSubtitle") : mode === "forgot" ? t("authForgotText") : "";
 
   return (
     <div className="auth">
@@ -103,7 +114,9 @@ export function AuthScreen({ link, onSession }: { link: AuthLink | null; onSessi
             {error && <p className="note note--error" role="alert"><AlertCircle size={18} />{error}</p>}
             <button className="btn btn--primary btn--block" type="submit" disabled={busy || (mode === "invite" && !invite)}>{t(SUBMIT[mode])}</button>
           </form>
-          {mode === "login" && status?.state === "ok" && <details className="auth__forgot"><summary>{t("authForgot")}</summary><p>{t("authForgotHelp")}</p></details>}
+          {mode === "login" && status?.state === "ok" && status.mail && <p className="auth__switch"><button className="link-btn" onClick={() => switchTo("forgot")}>{t("authForgot")}</button></p>}
+          {mode === "forgot" && <p className="auth__switch"><button className="link-btn" onClick={() => switchTo("login")}>{t("back")}</button></p>}
+          {mode === "login" && status?.state === "ok" && !status.mail && <details className="auth__forgot"><summary>{t("authForgot")}</summary><p>{t("authForgotHelp")}</p></details>}
           {mode === "login" && status?.state === "ok" && status.signup !== "closed" && <p className="auth__switch"><span>{t("authNoClinic")}</span><button className="link-btn" onClick={() => switchTo("register")}>{t("authRegister")}</button></p>}
           {mode === "register" && <p className="auth__switch"><button className="link-btn" onClick={() => switchTo("login")}>{t("authHaveAccount")}</button></p>}
           {mode === "login" && <div className="auth__demo"><button className="btn btn--secondary btn--block" onClick={() => onSession(openDemo())}><FlaskConical size={18} />{t("authDemo")}</button><p className="fine-print">{t("authDemoHelp")}</p></div>}

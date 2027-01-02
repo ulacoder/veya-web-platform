@@ -4,7 +4,7 @@ PostgreSQL 16, всё в схеме `veya`. Таблицы создают фай
 
 ```
 clinics ─┬─ memberships ── users ── sessions, password_resets
-         ├─ invites
+         ├─ invites              └── recovery_codes
          ├─ devices ─────────┐
          ├─ patients ── screenings ─┬─ screening_images
          │                          ├─ ai_results
@@ -20,11 +20,13 @@ clinics ─┬─ memberships ── users ── sessions, password_resets
 
 | Таблица | Что хранит | Важное |
 | --- | --- | --- |
-| `clinics` | Название | `last_patient_number` для номеров VE-00001 |
-| `users` | Email, имя, хеш пароля | Один человек, один аккаунт на все клиники |
+| `clinics` | Название | `last_patient_number` для номеров VE-00001, `keep_years`: сколько лет хранить скрининги, пусто: без срока |
+| `users` | Email, имя, хеш пароля, секрет кода | Один человек, один аккаунт на все клиники. `totp_secret` зашифрован, `totp_step` не даёт использовать код второй раз |
+| `recovery_codes` | Хеши запасных кодов | Использованный стирается |
 | `memberships` | Человек, клиника, роль | `owner`, `admin`, `doctor`, `nurse`. Владелец один. Строку отключают, а не удаляют |
 | `sessions` | Хеш токена, текущая клиника | Живёт 7 дней |
 | `invites`, `password_resets` | Хеш одноразовой ссылки | 7 дней и 24 часа |
+| `heartbeats` | Когда последний раз отзывались worker и копия | Единственные две строки на весь сервер |
 | `login_attempts` | Хеш email, IP | Против перебора, хранится сутки |
 | `devices` | Телефон, линза, версия насадки | Чем снят каждый скрининг |
 | `patients` | Номер и имя | Номер уникален внутри клиники. 12 цифр (ИИН) база не примет |
@@ -41,7 +43,7 @@ clinics ─┬─ memberships ── users ── sessions, password_resets
 
 Ключи начинаются с `clinic_id`, поэтому строка одной клиники не может сослаться на строку другой. На каждой таблице клиники включён row level security. Сервер в начале каждой транзакции говорит базе, кто работает (`veya.clinic_id`, `veya.user_id`), и видит только свои строки. Без этих значений не видно ничего.
 
-До входа клиника неизвестна, а очередь и чистка общие для всех. Для этого есть восемь функций `SECURITY DEFINER`, каждая с одним узким вопросом: `find_login`, `find_session`, `find_invite`, `find_reset`, `works_elsewhere`, `claim_job`, `screenings_to_remove`, `remove_expired_logins`. Хеш пароля сервер прочитать напрямую не может, только через `find_login`.
+До входа клиника неизвестна, а очередь и чистка общие для всех. Для этого есть двенадцать функций `SECURITY DEFINER`, каждая с одним узким вопросом: `find_login`, `find_session`, `find_invite`, `find_reset`, `works_elsewhere`, `claim_job`, `screenings_to_remove`, `remove_expired_logins`, `switch_code_off`, `request_reset`, `queue_state`, `expire_screenings`. Хеш пароля сервер прочитать напрямую не может, только через `find_login`.
 
 Проверено тестами `tests/server/database.test.ts` и `screenings.test.ts`: чтение, изменение, удаление и запись в чужую клинику.
 
@@ -64,7 +66,8 @@ clinics ─┬─ memberships ── users ── sessions, password_resets
 | Недозагруженный скрининг | 30 дней |
 | Пациент без скринингов | Стирается вместе с последним из них |
 | Резервные копии базы | 30 последних. Удалённый пациент остаётся в них до 30 дней после стирания |
-| Журнал, заключения, скрининги | Без срока |
+| Скрининги и заключения | Без срока, пока администратор не выбрал его в разделе «Клиника». Старые удаляются сами и стираются через 30 дней |
+| Журнал | Без срока |
 
 ## Полезные запросы
 

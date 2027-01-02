@@ -25,14 +25,14 @@ export async function api<T = void>(method: string, address: string, body?: unkn
   return data as T;
 }
 
-export type ServerStatus = { state: "ok" | "off" | "unreachable"; signup: "code" | "open" | "closed"; realPatients: boolean };
+export type ServerStatus = { state: "ok" | "off" | "unreachable"; signup: "code" | "open" | "closed"; mail: boolean; realPatients: boolean };
 
 export async function readStatus(): Promise<ServerStatus> {
   try {
-    const { database, signup, realPatients } = await api<{ database: string; signup: ServerStatus["signup"]; realPatients: boolean }>("GET", "/status");
-    return { state: database === "ok" ? "ok" : "off", signup, realPatients };
+    const { database, signup, mail, realPatients } = await api<{ database: string; signup: ServerStatus["signup"]; mail: boolean; realPatients: boolean }>("GET", "/status");
+    return { state: database === "ok" ? "ok" : "off", signup, mail, realPatients };
   } catch (error) {
     const missing = error instanceof ApiError && (error.status === 404 || error.code === "database_off");
-    return { state: missing ? "off" : "unreachable", signup: "closed", realPatients: false };
+    return { state: missing ? "off" : "unreachable", signup: "closed", mail: false, realPatients: false };
   }
 }

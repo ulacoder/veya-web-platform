@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { LanguageContext, translate, type Language } from "@/lib/i18n";
 import { readWaiting } from "@/lib/outbox";
 import { ACTIVE_PROFILE_KEY } from "@/lib/profiles";
-import { demoSession, readSession, SessionContext, type Session } from "@/lib/session";
+import { demoSession, readSession, rememberSession, SessionContext, type Session } from "@/lib/session";
 import { readSetting, writeSetting } from "@/lib/storage";
 import { AuthScreen, type AuthLink } from "@/screens/AuthScreen";
 import { Shell } from "@/screens/Shell";
@@ -34,6 +34,7 @@ export default function Home() {
     if (ready) return;
     void readSession().catch(() => null).then((found) => { setSession(found); setReady(true); });
   }, []);
+  useEffect(() => { if (ready) rememberSession(session); }, [ready, session]);
 
   // The sign-in ran out or the access was switched off. What is not sent yet stays on this device.
   useEffect(() => {

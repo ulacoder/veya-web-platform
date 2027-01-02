@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Copy, EyeOff, FileDown, KeyRound, Loader2, Plus, Smartphone, UserPlus } from "lucide-react";
+import { AlertCircle, CalendarClock, Copy, EyeOff, FileDown, KeyRound, Loader2, Plus, Smartphone, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Choice, Field, Switch } from "@/components/Field";
 import { api } from "@/lib/api";
 import type { Device } from "@/lib/devices";
 import { errorText } from "@/lib/errors";
 import { moment, useI18n } from "@/lib/i18n";
-import { useClinic, useSession, type Role } from "@/lib/session";
+import { toSession, useClinic, useSession, type Role, type SessionAnswer } from "@/lib/session";
 
-type Member = { id: string; name: string; email: string; role: Role; active: boolean; lastLoginAt: string | null; screenings: number };
+type Member = { id: string; name: string; email: string; role: Role; active: boolean; codeOn: boolean; lastLoginAt: string | null; screenings: number };
 type Invite = { id: string; email: string; role: Role; expiresAt: string };
-type Clinic = { members: Member[]; invites: Invite[]; usage: { plan: string; limit: number | null; used: number }; reviewed: number; blindReviewed: number; blindReview: boolean };
+type Clinic = { members: Member[]; invites: Invite[]; usage: { plan: string; limit: number | null; used: number }; reviewed: number; blindReviewed: number; blindReview: boolean; keepYears: number | null };
 type Entry = { id: string; action: string; target: string | null; at: string; user: string | null };
 type Data = { clinic: Clinic; devices: Device[]; entries: Entry[] };
 type Link = { address: string; text: string };
+type Sent = { token: string; emailed: boolean };
 
+const KEEP_YEARS = [1, 3, 5, 10, 25];
 const NO_DEVICE = { phone: "", lens: "", adapterVersion: "" };
 
 export function ClinicScreen() {
@@ -29,6 +31,8 @@ export function ClinicScreen() {
   const [device, setDevice] = useState(NO_DEVICE);
   const [name, setName] = useState(session.hospital);
   const [link, setLink] = useState<Link | null>(null);
+  const [heir, setHeir] = useState<Member | null>(null);
+  const [proof, setProof] = useState({ password: "", code: "" });
 
   const load = useCallback(async () => {
     try {
@@ -45,14 +49,16 @@ export function ClinicScreen() {
   };
   const submit = (event: FormEvent, work: () => Promise<unknown>) => { event.preventDefault(); void run(work); };
   const day = (value: string) => moment(value, language);
-  const showLink = (kind: "invite" | "reset", email: string, token: string) => setLink({ address: `${window.location.origin}/${kind}#${token}`, text: t(`${kind}Link`).replace("{email}", email) });
+  const showLink = (kind: "invite" | "reset", email: string, { token, emailed }: Sent) => setLink({ address: `${window.location.origin}/${kind}#${token}`, text: `${emailed ? `${t("letterSent").replace("{email}", email)} ` : ""}${t(`${kind}Link`).replace("{email}", email)}` });
 
   const createInvite = async () => {
-    const { token } = await api<{ token: string }>("POST", "/clinic/invites", invite);
-    showLink("invite", invite.email, token);
+    showLink("invite", invite.email, await api<Sent>("POST", "/clinic/invites", { ...invite, language }));
     setInvite({ email: "", role: "doctor" });
   };
-  const resetPassword = async ({ id, email }: Member) => showLink("reset", email, (await api<{ token: string }>("POST", `/clinic/members/${id}/password-reset`)).token);
+  const resetPassword = async ({ id, email }: Member) => showLink("reset", email, await api<Sent>("POST", `/clinic/members/${id}/password-reset`, { language }));
+  const switchCodeOff = ({ id, name: person }: Member) => { if (window.confirm(t("codeOffConfirm").replace("{name}", person))) void run(() => api("DELETE", `/clinic/members/${id}/code`)); };
+  const giveClinic = async () => { change(toSession(await api<SessionAnswer>("POST", "/clinic/owner", { userId: heir!.id, password: proof.password, code: proof.code }))); setHeir(null); toast.success(t("ownerChanged")); };
+  const keepFor = (years: number | null) => { if (!years || window.confirm(t("keepConfirm").replace("{n}", String(years)))) void run(() => api("PATCH", "/clinic", { keepYears: years })); };
   const setActive = ({ id, name: person, active }: Member) => { if (!active || window.confirm(t("disableConfirm").replace("{name}", person))) void run(() => api("PATCH", `/clinic/members/${id}`, { active: !active })); };
   const rename = async () => { await api("PATCH", "/clinic", { name }); change({ ...session, hospital: name, clinics: session.clinics.map((item) => (item.id === session.clinicId ? { ...item, name } : item)) }); toast.success(t("settingsSaved")); };
   const addDevice = async () => { await api("POST", "/devices", device); setDevice(NO_DEVICE); };
@@ -63,7 +69,7 @@ export function ClinicScreen() {
       {failed ? <p className="note note--error" role="alert"><AlertCircle size={18} /><span>{t("authServerDown")} <button className="link-btn" onClick={() => void load()}>{t("retry")}</button></span></p> : <p className="note" role="status"><Loader2 size={18} className="spin" /></p>}
     </div>
   );
-  const { clinic: { members, invites, usage, reviewed, blindReviewed, blindReview }, devices, entries } = data;
+  const { clinic: { members, invites, usage, reviewed, blindReviewed, blindReview, keepYears }, devices, entries } = data;
   const roles: Exclude<Role, "owner">[] = session.role === "owner" ? ["doctor", "nurse", "admin"] : ["doctor", "nurse"];
   const mayManage = (member: Member) => member.id !== session.id && member.role !== "owner" && (session.role === "owner" || member.role !== "admin");
   const names = new Map(members.map((member) => [member.id, member.name]));
@@ -91,12 +97,20 @@ export function ClinicScreen() {
         <div className="group__body">
           {members.map((member) => (
             <div className={`setting clinic-row${member.active ? "" : " is-off"}`} key={member.id}>
-              <div className="setting__text"><strong>{member.name}{member.id === session.id && ` (${t("you")})`}</strong><span>{member.email}</span><span>{[t(`role_${member.role}`), t("screeningsCount").replace("{n}", String(member.screenings)), !member.active ? t("switchedOff") : member.lastLoginAt ? t("lastSignIn").replace("{date}", day(member.lastLoginAt)) : t("neverSignedIn")].join(", ")}</span></div>
+              <div className="setting__text"><strong>{member.name}{member.id === session.id && ` (${t("you")})`}</strong><span>{member.email}</span><span>{[t(`role_${member.role}`), t("screeningsCount").replace("{n}", String(member.screenings)), !member.active ? t("switchedOff") : member.lastLoginAt ? t("lastSignIn").replace("{date}", day(member.lastLoginAt)) : t("neverSignedIn"), ...(member.codeOn ? [t("codeMember")] : [])].join(", ")}</span></div>
               {mayManage(member) && <div className="clinic-row__do">
                 <select aria-label={t("role")} value={member.role} disabled={busy} onChange={(event) => void run(() => api("PATCH", `/clinic/members/${member.id}`, { role: event.target.value }))}>{roles.map((role) => <option key={role} value={role}>{t(`role_${role}`)}</option>)}</select>
                 <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => void run(() => resetPassword(member))}>{t("resetPassword")}</button>
+                {member.codeOn && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => switchCodeOff(member)}>{t("codeTurnOff")}</button>}
+                {session.role === "owner" && member.role === "admin" && member.active && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => { setProof({ password: "", code: "" }); setHeir(heir?.id === member.id ? null : member); }}>{t("makeOwner")}</button>}
                 <button className={`btn btn--sm ${member.active ? "btn--danger" : "btn--secondary"}`} disabled={busy} onClick={() => setActive(member)}>{t(member.active ? "disable" : "enable")}</button>
               </div>}
+              {heir?.id === member.id && <form className="form clinic-form" onSubmit={(event) => submit(event, giveClinic)}>
+                <p className="note note--warn">{t("makeOwnerHelp").replace("{name}", member.name)}</p>
+                <Field label={t("currentPassword")} type="password" autoComplete="current-password" required value={proof.password} onText={(password) => setProof({ ...proof, password })} />
+                {session.code === "on" && <Field label={t("codeOrSpare")} autoComplete="one-time-code" required value={proof.code} onText={(code) => setProof({ ...proof, code })} />}
+                <div className="form__actions"><button className="btn btn--danger" type="submit" disabled={busy}>{t("makeOwner")}</button><button className="btn btn--ghost" type="button" onClick={() => setHeir(null)}>{t("cancel")}</button></div>
+              </form>}
             </div>
           ))}
           {invites.map(({ id, email, role, expiresAt }) => (
@@ -127,6 +141,7 @@ export function ClinicScreen() {
         <div className="group__body">
           <form className="field field--inset clinic-name" onSubmit={(event) => submit(event, rename)}><Field label={t("authClinicName")} required value={name} onText={setName} />{name.trim() !== session.hospital && <button className="btn btn--secondary btn--sm" type="submit" disabled={busy}>{t("save")}</button>}</form>
           <div className="setting clinic-row"><span className="setting__icon"><EyeOff size={18} /></span><div className="setting__text"><strong>{t("blindMode")}</strong><span>{t("blindModeHelp")}{blindReviewed > 0 && ` ${t("blindCount").replace("{n}", String(blindReviewed))}`}</span></div><div className="clinic-row__do"><Switch label={t("blindMode")} checked={blindReview} disabled={busy} onChange={() => void run(() => api("PATCH", "/clinic", { blindReview: !blindReview }))} /></div></div>
+          <div className="setting clinic-row"><span className="setting__icon"><CalendarClock size={18} /></span><div className="setting__text"><strong>{t("keepTitle")}</strong><span>{t("keepHelp")}</span></div><div className="clinic-row__do"><select aria-label={t("keepTitle")} value={keepYears ?? ""} disabled={busy} onChange={(event) => keepFor(Number(event.target.value) || null)}><option value="">{t("keepAlways")}</option>{[...new Set([...KEEP_YEARS, ...(keepYears ? [keepYears] : [])])].sort((a, b) => a - b).map((years) => <option key={years} value={years}>{t("keepYears").replace("{n}", String(years))}</option>)}</select></div></div>
           <div className="setting clinic-row"><span className="setting__icon setting__icon--violet"><FileDown size={18} /></span><div className="setting__text"><strong>{t("pilotData")}</strong><span>{t("pilotDataHelp")}</span></div><div className="clinic-row__do"><a className="btn btn--secondary btn--sm" href="/api/clinic/reviews.csv" download>{t("downloadCsv")}</a></div></div>
         </div>
       </section>
