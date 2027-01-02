@@ -91,16 +91,78 @@ export function diseaseStatus(result: InferenceResult | null | undefined, key: D
   return result?.[key]?.positive ? "positive" : "negative";
 }
 
-/** Probability shown for a disease (0..100) — the same number the API's decision was made on. */
-export function diseaseValue(result: InferenceResult | null | undefined, key: DiseaseKey): number {
+/** Probability of a disease (0..1) — the same number the API's decision was made on. */
+export function diseaseProbability(result: InferenceResult | null | undefined, key: DiseaseKey): number {
   const sc = result?.screening?.[key]?.probability;
-  if (typeof sc === "number") return pct(sc);
+  if (typeof sc === "number") return sc;
   if (key === "dr") {
-    if (typeof result?.dr?.probability === "number") return pct(result.dr.probability);
+    if (typeof result?.dr?.probability === "number") return result.dr.probability;
     const probs = result?.dr_grade?.probabilities ?? [1, 0, 0, 0, 0];
-    return pct(probs.slice(1).reduce((sum, p) => sum + p, 0));
+    return probs.slice(1).reduce((sum, p) => sum + p, 0);
   }
-  return pct(result?.[key]?.probability ?? 0);
+  return result?.[key]?.probability ?? 0;
+}
+
+/** The same probability as shown on the screen (0..100). */
+export function diseaseValue(result: InferenceResult | null | undefined, key: DiseaseKey): number {
+  return pct(diseaseProbability(result, key));
+}
+
+function hasDetail(result?: InferenceResult | null) {
+  return Boolean(result && (result.dr_grade || result.glaucoma || result.cataract || result.screening));
+}
+
+/** The one percentage shown next to "High risk" / "Normal". For a flagged eye it is the probability of the disease that
+ *  was flagged (found before inconclusive, then the most probable). For a clean eye it is what the least certain "no"
+ *  leaves: 100% minus the highest disease probability. */
+export function leadingScore(result?: InferenceResult | null): { disease: DiseaseKey | null; value: number } | null {
+  if (!hasDetail(result)) return null;
+  const top = (keys: DiseaseKey[]) => keys.reduce((a, b) => (diseaseProbability(result, b) > diseaseProbability(result, a) ? b : a));
+  for (const status of ["positive", "uncertain"] as const) {
+    const flagged = DISEASE_ORDER.filter((key) => diseaseStatus(result, key) === status);
+    if (flagged.length) { const disease = top(flagged); return { disease, value: diseaseValue(result, disease) }; }
+  }
+  return { disease: null, value: 100 - diseaseValue(result, top(DISEASE_ORDER)) };
+}
+
+/** Text of that percentage. Scans saved by older versions carry a wrong stored score, so it is taken from the result. */
+export function scoreText(scan: { score: string; result?: InferenceResult | null }, t?: T): string {
+  const lead = leadingScore(scan.result);
+  if (!lead) return scan.score;
+  const name = { dr: "drName", glaucoma: "glaucomaName", cataract: "cataractName" } as const;
+  return t && lead.disease ? `${t(name[lead.disease])} ${lead.value}%` : `${lead.value}%`;
+}
+
+export type PhotoProblem = "too_dark" | "too_bright" | "flat" | "blurry" | "not_retina" | "other";
+export type Answer = { result: InferenceResult; explanation?: Explanation; recommendations?: Recommendations; retake: boolean };
+
+/** Reads the server's response. null = not an answer we can trust: a disease that is missing from the response must not
+ *  be shown as "no signs". `unreadable` = the server says the photo itself cannot be screened, so there is no result. */
+export function readAnswer(raw: unknown): Answer | { unreadable: PhotoProblem } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as ModelResult & InferenceResult & { quality?: { ok?: boolean; reason?: string | null } | null; quality_hint?: { retake_suggested?: boolean } | null };
+  if (data.quality?.ok === false) {
+    const known: PhotoProblem[] = ["too_dark", "too_bright", "flat", "blurry", "not_retina"];
+    return { unreadable: known.find((reason) => reason === data.quality?.reason) ?? "other" };
+  }
+  const base: InferenceResult = data.result ?? { dr_grade: data.dr_grade, glaucoma: data.glaucoma, cataract: data.cataract, dr: data.dr };
+  const { screening } = data;
+  const result: InferenceResult = screening ? { ...base, screening: { dr: screening.dr, glaucoma: screening.glaucoma, cataract: screening.cataract } } : base;
+  const answered = (key: DiseaseKey) => {
+    const entry = result.screening?.[key];
+    if (entry && ["positive", "negative", "uncertain"].includes(entry.status) && typeof entry.probability === "number") return true;
+    if (typeof result[key]?.positive === "boolean" && typeof result[key]?.probability === "number") return true;
+    return key === "dr" && typeof result.dr_grade?.class === "number" && Array.isArray(result.dr_grade.probabilities);
+  };
+  if (!DISEASE_ORDER.every(answered)) return null;
+  const { explanation, recommendations: rec } = data;
+  return {
+    result,
+    // Incomplete texts would crash the result screen, and later the history as well.
+    explanation: Array.isArray(explanation?.findings) ? explanation : undefined,
+    recommendations: rec?.by_disease && Array.isArray(rec.general) && Array.isArray(rec.red_flags) ? rec : undefined,
+    retake: Boolean(data.quality_hint?.retake_suggested),
+  };
 }
 
 /** High risk = anything that needs an ophthalmologist: a positive finding OR an inconclusive one. */
@@ -201,6 +263,6 @@ export function interpret(result: InferenceResult | null | undefined, t: T): Int
     drProbabilities,
     recommendationTitle: highRisk ? t("referDilated") : t("routine"),
     recommendationDetail: highRisk ? t("confirmFollowup") : t("routineDetail"),
-    hasResult: Boolean(result && (result.dr_grade || result.glaucoma || result.cataract)),
+    hasResult: hasDetail(result),
   };
 }

@@ -1,5 +1,5 @@
 // Fundus video → the sharpest frames with the retina in view. Everything runs in the browser: the video is never
-// uploaded, only the chosen frames are sent to the AI one by one, and their answers are combined.
+// uploaded, only the chosen frames are sent to the AI one by one; frames.ts combines their answers.
 
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
 
@@ -157,20 +157,4 @@ export async function extractBestFrames(
     video.load();
     URL.revokeObjectURL(url);
   }
-}
-
-export type FrameAnswer = { probabilities: Record<"dr" | "glaucoma" | "cataract", number>; statuses: Record<"dr" | "glaucoma" | "cataract", string> };
-
-/** Index of the frame whose answer is closest to the per-disease median of all frames (robust to one bad frame). */
-export function representativeFrame(answers: FrameAnswer[]) {
-  const keys = ["dr", "glaucoma", "cataract"] as const;
-  const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const med = Object.fromEntries(keys.map((k) => [k, median(answers.map((a) => a.probabilities[k]))])) as Record<(typeof keys)[number], number>;
-  let best = 0, bestDist = Infinity;
-  answers.forEach((a, i) => {
-    const d = keys.reduce((acc, k) => acc + Math.abs(a.probabilities[k] - med[k]), 0);
-    if (d < bestDist) { bestDist = d; best = i; }
-  });
-  const agreement = Object.fromEntries(keys.map((k) => [k, answers.filter((a) => a.statuses[k] === answers[best].statuses[k]).length])) as Record<(typeof keys)[number], number>;
-  return { index: best, median: med, agreement };
 }
